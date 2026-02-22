@@ -1,0 +1,44 @@
+package cmd
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/ikopke23/larder/db"
+	"github.com/ikopke23/larder/server"
+	"github.com/spf13/cobra"
+)
+
+var version string
+
+func Execute(v string) {
+	version = v
+	if err := rootCmd.Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+var rootCmd = &cobra.Command{
+	Use:   "larder",
+	Short: "Larder recipe API server",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		conn, err := db.ConnectToDB()
+		if err != nil {
+			return fmt.Errorf("database connection failed: %w", err)
+		}
+		defer conn.Close(context.Background())
+
+		if err := db.InitDB(conn); err != nil {
+			return fmt.Errorf("schema init failed: %w", err)
+		}
+
+		port := os.Getenv("PORT")
+		if port == "" {
+			port = "8080"
+		}
+
+		return server.Start(conn, port)
+	},
+}

@@ -1,0 +1,41 @@
+package equipment
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/ikopke23/larder/models"
+	"github.com/jackc/pgx/v5"
+)
+
+func GetOrCreateEquipment(conn *pgx.Conn, name string) (*models.Equipment, error) {
+	eq := &models.Equipment{}
+	err := conn.QueryRow(context.Background(),
+		`INSERT INTO equipment (name) VALUES ($1)
+		 ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
+		 RETURNING eid, name`,
+		name,
+	).Scan(&eq.EID, &eq.Name)
+	if err != nil {
+		return nil, fmt.Errorf("get or create equipment: %w", err)
+	}
+	return eq, nil
+}
+
+func ListEquipment(conn *pgx.Conn) ([]models.Equipment, error) {
+	rows, err := conn.Query(context.Background(), `SELECT eid, name FROM equipment ORDER BY name`)
+	if err != nil {
+		return nil, fmt.Errorf("list equipment: %w", err)
+	}
+	defer rows.Close()
+
+	var result []models.Equipment
+	for rows.Next() {
+		var eq models.Equipment
+		if err := rows.Scan(&eq.EID, &eq.Name); err != nil {
+			return nil, err
+		}
+		result = append(result, eq)
+	}
+	return result, nil
+}
