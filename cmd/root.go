@@ -1,11 +1,11 @@
 package cmd
 
 import (
-	"context"
 	"fmt"
 	"os"
 
 	"github.com/ikopke23/larder/db"
+	dbfamily "github.com/ikopke23/larder/db/family"
 	"github.com/ikopke23/larder/server"
 	"github.com/spf13/cobra"
 )
@@ -24,14 +24,22 @@ var rootCmd = &cobra.Command{
 	Use:   "larder",
 	Short: "Larder recipe API server",
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := db.RunMigrations(); err != nil {
+			return fmt.Errorf("migrations failed: %w", err)
+		}
+
 		conn, err := db.ConnectToDB()
 		if err != nil {
 			return fmt.Errorf("database connection failed: %w", err)
 		}
-		defer conn.Close(context.Background())
+		defer conn.Close()
 
 		if err := db.InitDB(conn); err != nil {
 			return fmt.Errorf("schema init failed: %w", err)
+		}
+
+		if _, err := dbfamily.GetOrCreatePublicFamily(conn); err != nil {
+			return fmt.Errorf("seed public family failed: %w", err)
 		}
 
 		port := os.Getenv("PORT")

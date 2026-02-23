@@ -5,10 +5,10 @@ import (
 	"fmt"
 
 	"github.com/ikopke23/larder/models"
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func CreateStory(conn *pgx.Conn, authorUID, name, body string) (*models.Story, error) {
+func CreateStory(conn *pgxpool.Pool, authorUID, name, body string) (*models.Story, error) {
 	s := &models.Story{}
 	err := conn.QueryRow(context.Background(),
 		`INSERT INTO story (author_uid, name, body) VALUES ($1, $2, $3)
@@ -21,7 +21,7 @@ func CreateStory(conn *pgx.Conn, authorUID, name, body string) (*models.Story, e
 	return s, nil
 }
 
-func ListStories(conn *pgx.Conn) ([]models.Story, error) {
+func ListStories(conn *pgxpool.Pool) ([]models.Story, error) {
 	rows, err := conn.Query(context.Background(),
 		`SELECT sid, author_uid, name, body, created_at FROM story ORDER BY created_at DESC`)
 	if err != nil {
@@ -40,7 +40,7 @@ func ListStories(conn *pgx.Conn) ([]models.Story, error) {
 	return result, nil
 }
 
-func AssignStoryToRecipe(conn *pgx.Conn, recipeID string, storyID *string, disableStory bool) error {
+func AssignStoryToRecipe(conn *pgxpool.Pool, recipeID string, storyID *string, disableStory bool) error {
 	_, err := conn.Exec(context.Background(),
 		`UPDATE recipe SET story_id = $1, disable_story = $2 WHERE rid = $3`,
 		storyID, disableStory, recipeID,

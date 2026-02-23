@@ -5,10 +5,10 @@ import (
 	"fmt"
 
 	"github.com/ikopke23/larder/models"
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func CreateUser(conn *pgx.Conn, username, email, passwordHash, passwordSalt string) (*models.User, error) {
+func CreateUser(conn *pgxpool.Pool, username, email, passwordHash, passwordSalt string) (*models.User, error) {
 	user := &models.User{}
 	err := conn.QueryRow(context.Background(),
 		`INSERT INTO users (username, email, password_hash, password_salt)
@@ -22,7 +22,7 @@ func CreateUser(conn *pgx.Conn, username, email, passwordHash, passwordSalt stri
 	return user, nil
 }
 
-func GetUserByUsername(conn *pgx.Conn, username string) (*models.User, error) {
+func GetUserByUsername(conn *pgxpool.Pool, username string) (*models.User, error) {
 	user := &models.User{}
 	err := conn.QueryRow(context.Background(),
 		`SELECT uid, username, email, password_hash, password_salt, created_at
@@ -35,7 +35,7 @@ func GetUserByUsername(conn *pgx.Conn, username string) (*models.User, error) {
 	return user, nil
 }
 
-func GetUserByUID(conn *pgx.Conn, uid string) (*models.User, error) {
+func GetUserByUID(conn *pgxpool.Pool, uid string) (*models.User, error) {
 	user := &models.User{}
 	err := conn.QueryRow(context.Background(),
 		`SELECT uid, username, email, created_at FROM users WHERE uid = $1`,

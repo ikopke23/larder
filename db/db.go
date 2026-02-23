@@ -5,7 +5,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/joho/godotenv"
 )
 
 const createTablesQueries = `
@@ -24,7 +25,7 @@ CREATE TABLE IF NOT EXISTS users (
 
 CREATE TABLE IF NOT EXISTS family (
 	fid         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-	name        TEXT NOT NULL,
+	name        TEXT NOT NULL UNIQUE,
 	created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -92,18 +93,31 @@ CREATE TABLE IF NOT EXISTS recipe_family (
 	PRIMARY KEY (rid, fid)
 );
 
+CREATE TABLE IF NOT EXISTS recipe_photo (
+	pid         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+	rid         UUID NOT NULL REFERENCES recipe(rid) ON DELETE CASCADE,
+	name        TEXT NOT NULL,
+	link        TEXT NOT NULL,
+	uploaded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 COMMIT;
 `
 
-func ConnectToDB() (*pgx.Conn, error) {
-	conn, err := pgx.Connect(context.Background(), os.Getenv("DATABASE_URL"))
+func ConnectToDB() (*pgxpool.Pool, error) {
+	_ = godotenv.Load() // optional; env vars already set take precedence
+	dbURL := os.Getenv("DATABASE_URL")
+	if dbURL == "" {
+		return nil, fmt.Errorf("DATABASE_URL environment variable is not set")
+	}
+	pool, err := pgxpool.New(context.Background(), dbURL)
 	if err != nil {
 		return nil, fmt.Errorf("unable to connect to database: %w", err)
 	}
-	return conn, nil
+	return pool, nil
 }
 
-func InitDB(conn *pgx.Conn) error {
-	_, err := conn.Exec(context.Background(), createTablesQueries)
+func InitDB(pool *pgxpool.Pool) error {
+	_, err := pool.Exec(context.Background(), createTablesQueries)
 	return err
 }

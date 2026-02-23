@@ -3,12 +3,13 @@ package recipe
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/ikopke23/larder/models"
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func CreateRecipe(conn *pgx.Conn, authorUID, name string, steps []string, prepTime, cookTime, servings int) (*models.Recipe, error) {
+func CreateRecipe(conn *pgxpool.Pool, authorUID, name string, steps []string, prepTime, cookTime, servings int) (*models.Recipe, error) {
 	r := &models.Recipe{}
 	err := conn.QueryRow(context.Background(),
 		`INSERT INTO recipe (author_uid, name, steps, prep_time, cook_time, servings)
@@ -22,7 +23,7 @@ func CreateRecipe(conn *pgx.Conn, authorUID, name string, steps []string, prepTi
 	return r, nil
 }
 
-func GetRecipe(conn *pgx.Conn, rid string) (*models.Recipe, error) {
+func GetRecipe(conn *pgxpool.Pool, rid string) (*models.Recipe, error) {
 	r := &models.Recipe{}
 	err := conn.QueryRow(context.Background(),
 		`SELECT rid, author_uid, name, steps, prep_time, cook_time, servings, story_id, disable_story, created_at
@@ -68,15 +69,15 @@ func GetRecipe(conn *pgx.Conn, rid string) (*models.Recipe, error) {
 	return r, nil
 }
 
-func ListRecipes(conn *pgx.Conn, nameFilter, ingredientFilter string) ([]models.Recipe, error) {
+func ListRecipes(conn *pgxpool.Pool, nameFilter, ingredientFilter string) ([]models.Recipe, error) {
 	query := `SELECT DISTINCT r.rid, r.author_uid, r.name, r.steps, r.prep_time, r.cook_time, r.servings, r.story_id, r.disable_story, r.created_at
 	          FROM recipe r`
 	args := []any{}
 	argN := 1
 
 	if ingredientFilter != "" {
-		query += fmt.Sprintf(` JOIN recipe_ingredient ri ON r.rid = ri.rid JOIN ingredient i ON ri.iid = i.iid AND i.name ILIKE $%d`, argN)
-		args = append(args, "%"+ingredientFilter+"%")
+		query += fmt.Sprintf(` JOIN recipe_ingredient ri ON r.rid = ri.rid JOIN ingredient i ON ri.iid = i.iid AND i.name LIKE $%d`, argN)
+		args = append(args, "%"+strings.ToLower(ingredientFilter)+"%")
 		argN++
 	}
 
@@ -105,7 +106,7 @@ func ListRecipes(conn *pgx.Conn, nameFilter, ingredientFilter string) ([]models.
 	return recipes, nil
 }
 
-func UpdateRecipe(conn *pgx.Conn, rid, name string, steps []string, prepTime, cookTime, servings int) (*models.Recipe, error) {
+func UpdateRecipe(conn *pgxpool.Pool, rid, name string, steps []string, prepTime, cookTime, servings int) (*models.Recipe, error) {
 	r := &models.Recipe{}
 	err := conn.QueryRow(context.Background(),
 		`UPDATE recipe SET name=$1, steps=$2, prep_time=$3, cook_time=$4, servings=$5
@@ -119,12 +120,12 @@ func UpdateRecipe(conn *pgx.Conn, rid, name string, steps []string, prepTime, co
 	return r, nil
 }
 
-func DeleteRecipe(conn *pgx.Conn, rid string) error {
+func DeleteRecipe(conn *pgxpool.Pool, rid string) error {
 	_, err := conn.Exec(context.Background(), `DELETE FROM recipe WHERE rid = $1`, rid)
 	return err
 }
 
-func AddIngredientToRecipe(conn *pgx.Conn, rid, iid string, quantity float64, unit string) error {
+func AddIngredientToRecipe(conn *pgxpool.Pool, rid, iid string, quantity float64, unit string) error {
 	_, err := conn.Exec(context.Background(),
 		`INSERT INTO recipe_ingredient (rid, iid, quantity, unit) VALUES ($1, $2, $3, $4)
 		 ON CONFLICT (rid, iid) DO UPDATE SET quantity = EXCLUDED.quantity, unit = EXCLUDED.unit`,
@@ -133,7 +134,7 @@ func AddIngredientToRecipe(conn *pgx.Conn, rid, iid string, quantity float64, un
 	return err
 }
 
-func AddEquipmentToRecipe(conn *pgx.Conn, rid, eid string) error {
+func AddEquipmentToRecipe(conn *pgxpool.Pool, rid, eid string) error {
 	_, err := conn.Exec(context.Background(),
 		`INSERT INTO recipe_equipment (rid, eid) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
 		rid, eid,
@@ -141,12 +142,25 @@ func AddEquipmentToRecipe(conn *pgx.Conn, rid, eid string) error {
 	return err
 }
 
-func ClearRecipeIngredients(conn *pgx.Conn, rid string) error {
+func ClearRecipeIngredients(conn *pgxpool.Pool, rid string) error {
 	_, err := conn.Exec(context.Background(), `DELETE FROM recipe_ingredient WHERE rid = $1`, rid)
 	return err
 }
 
-func ClearRecipeEquipment(conn *pgx.Conn, rid string) error {
+func ClearRecipeEquipment(conn *pgxpool.Pool, rid string) error {
 	_, err := conn.Exec(context.Background(), `DELETE FROM recipe_equipment WHERE rid = $1`, rid)
+	return err
+}
+
+func AddFamilyToRecipe(conn *pgxpool.Pool, rid, fid string) error {
+	_, err := conn.Exec(context.Background(),
+		`INSERT INTO recipe_family (rid, fid) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+		rid, fid,
+	)
+	return err
+}
+
+func ClearRecipeFamilies(conn *pgxpool.Pool, rid string) error {
+	_, err := conn.Exec(context.Background(), `DELETE FROM recipe_family WHERE rid = $1`, rid)
 	return err
 }
