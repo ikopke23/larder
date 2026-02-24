@@ -55,6 +55,7 @@ func Start(dbConn *pgxpool.Pool, port string) error {
 	// Stories
 	r.Post("/stories", jwtMiddleware(handleCreateStory))
 	r.Get("/stories", jwtMiddleware(handleListStories))
+	r.Get("/stories/{sid}", handleGetStory)
 
 	// Families
 	r.Get("/families", jwtMiddleware(handleListFamilies))
@@ -122,6 +123,11 @@ func jwtMiddleware(next http.HandlerFunc) http.HandlerFunc {
 
 func getUID(r *http.Request) string {
 	v, _ := r.Context().Value(ctxUID).(string)
+	return v
+}
+
+func getUsername(r *http.Request) string {
+	v, _ := r.Context().Value(ctxUsername).(string)
 	return v
 }
 

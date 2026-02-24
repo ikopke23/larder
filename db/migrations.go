@@ -28,6 +28,12 @@ type migrationDef struct {
 var migrations = []migrationDef{
 	{1, "create_initial_schema", createInitialSchemaUp, createInitialSchemaDown},
 	{2, "add_family_name_unique_constraint", addFamilyNameUniqueConstraintUp, addFamilyNameUniqueConstraintDown},
+	{
+		version: 3,
+		name:    "story_author_name",
+		up:      storyAuthorNameUp,
+		down:    storyAuthorNameDown,
+	},
 }
 
 // Migration 1 — create_initial_schema
@@ -135,6 +141,24 @@ DROP TABLE IF EXISTS user_in_family;
 DROP TABLE IF EXISTS family;
 DROP TABLE IF EXISTS users;
 COMMIT;`
+}
+
+// Migration 3 — story_author_name
+
+func storyAuthorNameUp() string {
+	return `
+        ALTER TABLE story ADD COLUMN author_name TEXT;
+        UPDATE story s SET author_name = u.username FROM users u WHERE u.uid = s.author_uid;
+        ALTER TABLE story ALTER COLUMN author_name SET NOT NULL;
+        ALTER TABLE story DROP COLUMN author_uid;
+    `
+}
+
+func storyAuthorNameDown() string {
+	return `
+        ALTER TABLE story ADD COLUMN author_uid UUID;
+        ALTER TABLE story DROP COLUMN author_name;
+    `
 }
 
 // Migration 2 — add_family_name_unique_constraint

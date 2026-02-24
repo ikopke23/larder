@@ -9,12 +9,18 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+const (
+	sqlGetOrCreateIngredient = `
+        INSERT INTO ingredient (name) VALUES ($1)
+        ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
+        RETURNING iid, name`
+
+	sqlListIngredients = `SELECT iid, name FROM ingredient ORDER BY name`
+)
+
 func GetOrCreateIngredient(conn *pgxpool.Pool, name string) (*models.Ingredient, error) {
 	ing := &models.Ingredient{}
-	err := conn.QueryRow(context.Background(),
-		`INSERT INTO ingredient (name) VALUES ($1)
-		 ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
-		 RETURNING iid, name`,
+	err := conn.QueryRow(context.Background(), sqlGetOrCreateIngredient,
 		strings.ToLower(name),
 	).Scan(&ing.IID, &ing.Name)
 	if err != nil {
@@ -24,7 +30,7 @@ func GetOrCreateIngredient(conn *pgxpool.Pool, name string) (*models.Ingredient,
 }
 
 func ListIngredients(conn *pgxpool.Pool) ([]models.Ingredient, error) {
-	rows, err := conn.Query(context.Background(), `SELECT iid, name FROM ingredient ORDER BY name`)
+	rows, err := conn.Query(context.Background(), sqlListIngredients)
 	if err != nil {
 		return nil, fmt.Errorf("list ingredients: %w", err)
 	}

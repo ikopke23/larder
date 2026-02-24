@@ -9,12 +9,18 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+const (
+	sqlGetOrCreateEquipment = `
+        INSERT INTO equipment (name) VALUES ($1)
+        ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
+        RETURNING eid, name`
+
+	sqlListEquipment = `SELECT eid, name FROM equipment ORDER BY name`
+)
+
 func GetOrCreateEquipment(conn *pgxpool.Pool, name string) (*models.Equipment, error) {
 	eq := &models.Equipment{}
-	err := conn.QueryRow(context.Background(),
-		`INSERT INTO equipment (name) VALUES ($1)
-		 ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
-		 RETURNING eid, name`,
+	err := conn.QueryRow(context.Background(), sqlGetOrCreateEquipment,
 		strings.ToLower(name),
 	).Scan(&eq.EID, &eq.Name)
 	if err != nil {
@@ -24,7 +30,7 @@ func GetOrCreateEquipment(conn *pgxpool.Pool, name string) (*models.Equipment, e
 }
 
 func ListEquipment(conn *pgxpool.Pool) ([]models.Equipment, error) {
-	rows, err := conn.Query(context.Background(), `SELECT eid, name FROM equipment ORDER BY name`)
+	rows, err := conn.Query(context.Background(), sqlListEquipment)
 	if err != nil {
 		return nil, fmt.Errorf("list equipment: %w", err)
 	}

@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS equipment (
 
 CREATE TABLE IF NOT EXISTS story (
 	sid         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-	author_uid  UUID NOT NULL,
+	author_name TEXT NOT NULL,
 	name        TEXT NOT NULL,
 	body        TEXT NOT NULL,
 	created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()

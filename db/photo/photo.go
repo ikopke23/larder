@@ -8,12 +8,20 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+const (
+	sqlAddPhoto = `
+        INSERT INTO recipe_photo (rid, name, link)
+        VALUES ($1, $2, $3)
+        RETURNING pid, rid, name, link, uploaded_at`
+
+	sqlListPhotosForRecipe = `
+        SELECT pid, rid, name, link, uploaded_at
+        FROM recipe_photo WHERE rid = $1 ORDER BY uploaded_at ASC`
+)
+
 func AddPhoto(conn *pgxpool.Pool, rid, name, link string) (*models.RecipePhoto, error) {
 	p := &models.RecipePhoto{}
-	err := conn.QueryRow(context.Background(),
-		`INSERT INTO recipe_photo (rid, name, link)
-		 VALUES ($1, $2, $3)
-		 RETURNING pid, rid, name, link, uploaded_at`,
+	err := conn.QueryRow(context.Background(), sqlAddPhoto,
 		rid, name, link,
 	).Scan(&p.PID, &p.RID, &p.Name, &p.Link, &p.UploadedAt)
 	if err != nil {
@@ -23,10 +31,7 @@ func AddPhoto(conn *pgxpool.Pool, rid, name, link string) (*models.RecipePhoto, 
 }
 
 func ListPhotosForRecipe(conn *pgxpool.Pool, rid string) ([]models.RecipePhoto, error) {
-	rows, err := conn.Query(context.Background(),
-		`SELECT pid, rid, name, link, uploaded_at FROM recipe_photo WHERE rid = $1 ORDER BY uploaded_at ASC`,
-		rid,
-	)
+	rows, err := conn.Query(context.Background(), sqlListPhotosForRecipe, rid)
 	if err != nil {
 		return nil, fmt.Errorf("list photos: %w", err)
 	}
