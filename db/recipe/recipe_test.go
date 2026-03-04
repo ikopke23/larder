@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ikopke23/larder/models"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
 )
@@ -43,11 +44,18 @@ func createTestUser(t *testing.T, pool *pgxpool.Pool) string {
 	return uid
 }
 
+func singleSection(steps ...string) []models.RecipeSection {
+	if steps == nil {
+		steps = []string{}
+	}
+	return []models.RecipeSection{{Title: "", Steps: steps, Position: 0}}
+}
+
 func TestCreateRecipe(t *testing.T) {
 	pool := newPool(t)
 	uid := createTestUser(t, pool)
 
-	r, err := CreateRecipe(pool, uid, "Pasta", []string{"boil water", "cook pasta"}, 5, 15, 4)
+	r, err := CreateRecipe(pool, uid, "Pasta", singleSection("boil water", "cook pasta"), 5, 15, 4)
 	if err != nil {
 		t.Fatalf("CreateRecipe: %v", err)
 	}
@@ -76,7 +84,7 @@ func TestGetRecipe(t *testing.T) {
 	pool := newPool(t)
 	uid := createTestUser(t, pool)
 
-	created, err := CreateRecipe(pool, uid, "Soup", []string{"boil"}, 2, 20, 2)
+	created, err := CreateRecipe(pool, uid, "Soup", singleSection("boil"), 2, 20, 2)
 	if err != nil {
 		t.Fatalf("setup CreateRecipe: %v", err)
 	}
@@ -100,7 +108,7 @@ func TestListRecipes(t *testing.T) {
 	pool := newPool(t)
 	uid := createTestUser(t, pool)
 
-	r, err := CreateRecipe(pool, uid, "Listable Dish", []string{}, 0, 0, 1)
+	r, err := CreateRecipe(pool, uid, "Listable Dish", singleSection(), 0, 0, 1)
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}
@@ -109,7 +117,7 @@ func TestListRecipes(t *testing.T) {
 	})
 
 	// No filters
-	list, err := ListRecipes(pool, "", "")
+	list, err := ListRecipes(pool, "", "", uid)
 	if err != nil {
 		t.Fatalf("ListRecipes: %v", err)
 	}
@@ -125,7 +133,7 @@ func TestListRecipes(t *testing.T) {
 	}
 
 	// Name filter — should find it
-	filtered, err := ListRecipes(pool, "Listable", "")
+	filtered, err := ListRecipes(pool, "Listable", "", uid)
 	if err != nil {
 		t.Fatalf("ListRecipes (name filter): %v", err)
 	}
@@ -141,7 +149,7 @@ func TestListRecipes(t *testing.T) {
 	}
 
 	// Name filter — should not find it
-	none, err := ListRecipes(pool, "zzz_no_match_zzz", "")
+	none, err := ListRecipes(pool, "zzz_no_match_zzz", "", uid)
 	if err != nil {
 		t.Fatalf("ListRecipes (no-match filter): %v", err)
 	}
@@ -156,7 +164,7 @@ func TestUpdateRecipe(t *testing.T) {
 	pool := newPool(t)
 	uid := createTestUser(t, pool)
 
-	r, err := CreateRecipe(pool, uid, "Old Name", []string{}, 0, 0, 1)
+	r, err := CreateRecipe(pool, uid, "Old Name", singleSection(), 0, 0, 1)
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}
@@ -164,7 +172,7 @@ func TestUpdateRecipe(t *testing.T) {
 		pool.Exec(context.Background(), "DELETE FROM recipe WHERE rid = $1", r.RID)
 	})
 
-	updated, err := UpdateRecipe(pool, r.RID, "New Name", []string{"step1"}, 10, 30, 6)
+	updated, err := UpdateRecipe(pool, r.RID, "New Name", singleSection("step1"), 10, 30, 6)
 	if err != nil {
 		t.Fatalf("UpdateRecipe: %v", err)
 	}
@@ -183,7 +191,7 @@ func TestDeleteRecipe(t *testing.T) {
 	pool := newPool(t)
 	uid := createTestUser(t, pool)
 
-	r, err := CreateRecipe(pool, uid, "Delete Me", []string{}, 0, 0, 1)
+	r, err := CreateRecipe(pool, uid, "Delete Me", singleSection(), 0, 0, 1)
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}
@@ -202,7 +210,7 @@ func TestAddIngredientToRecipe(t *testing.T) {
 	pool := newPool(t)
 	uid := createTestUser(t, pool)
 
-	r, err := CreateRecipe(pool, uid, "Ingredient Test", []string{}, 0, 0, 1)
+	r, err := CreateRecipe(pool, uid, "Ingredient Test", singleSection(), 0, 0, 1)
 	if err != nil {
 		t.Fatalf("setup CreateRecipe: %v", err)
 	}
@@ -241,7 +249,7 @@ func TestClearRecipeIngredients(t *testing.T) {
 	pool := newPool(t)
 	uid := createTestUser(t, pool)
 
-	r, err := CreateRecipe(pool, uid, "Clear Ing Test", []string{}, 0, 0, 1)
+	r, err := CreateRecipe(pool, uid, "Clear Ing Test", singleSection(), 0, 0, 1)
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}
@@ -266,5 +274,226 @@ func TestClearRecipeIngredients(t *testing.T) {
 	}
 	if len(got.Ingredients) != 0 {
 		t.Errorf("expected 0 ingredients after clear, got %d", len(got.Ingredients))
+	}
+}
+
+func TestSetRecipeSections(t *testing.T) {
+	pool := newPool(t)
+	uid := createTestUser(t, pool)
+
+	r, err := CreateRecipe(pool, uid, "Section Test", singleSection(), 0, 0, 1)
+	if err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM recipe WHERE rid = $1", r.RID)
+	})
+
+	sections := []models.RecipeSection{
+		{Title: "Prep", Steps: []string{"chop onions", "mince garlic"}, Position: 0},
+		{Title: "Cook", Steps: []string{"heat oil", "add veggies"}, Position: 1},
+	}
+	if err := SetRecipeSections(pool, r.RID, sections); err != nil {
+		t.Fatalf("SetRecipeSections: %v", err)
+	}
+
+	got, err := GetRecipe(pool, r.RID)
+	if err != nil {
+		t.Fatalf("GetRecipe: %v", err)
+	}
+	if len(got.Sections) != 2 {
+		t.Fatalf("expected 2 sections, got %d", len(got.Sections))
+	}
+	if got.Sections[0].Title != "Prep" {
+		t.Errorf("section[0].Title: got %q, want %q", got.Sections[0].Title, "Prep")
+	}
+	if len(got.Sections[0].Steps) != 2 {
+		t.Errorf("section[0] step count: got %d, want 2", len(got.Sections[0].Steps))
+	}
+	if got.Sections[1].Title != "Cook" {
+		t.Errorf("section[1].Title: got %q, want %q", got.Sections[1].Title, "Cook")
+	}
+}
+
+func TestSetRecipeSectionsReplace(t *testing.T) {
+	pool := newPool(t)
+	uid := createTestUser(t, pool)
+
+	r, err := CreateRecipe(pool, uid, "Replace Section Test", singleSection("step1"), 0, 0, 1)
+	if err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM recipe WHERE rid = $1", r.RID)
+	})
+
+	// Replace with two sections
+	two := []models.RecipeSection{
+		{Title: "A", Steps: []string{"a1"}, Position: 0},
+		{Title: "B", Steps: []string{"b1"}, Position: 1},
+	}
+	if err := SetRecipeSections(pool, r.RID, two); err != nil {
+		t.Fatalf("SetRecipeSections (replace): %v", err)
+	}
+
+	got, err := GetRecipe(pool, r.RID)
+	if err != nil {
+		t.Fatalf("GetRecipe: %v", err)
+	}
+	if len(got.Sections) != 2 {
+		t.Errorf("expected 2 sections after replace, got %d", len(got.Sections))
+	}
+}
+
+func TestGetRecipeLoadsSections(t *testing.T) {
+	pool := newPool(t)
+	uid := createTestUser(t, pool)
+
+	r, err := CreateRecipe(pool, uid, "Load Sections Test", singleSection("step one", "step two"), 0, 0, 1)
+	if err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM recipe WHERE rid = $1", r.RID)
+	})
+
+	got, err := GetRecipe(pool, r.RID)
+	if err != nil {
+		t.Fatalf("GetRecipe: %v", err)
+	}
+	if len(got.Sections) == 0 {
+		t.Fatal("expected non-empty Sections, got empty")
+	}
+	if len(got.Sections[0].Steps) != 2 {
+		t.Errorf("expected 2 steps in section, got %d", len(got.Sections[0].Steps))
+	}
+	if got.Sections[0].Steps[0] != "step one" {
+		t.Errorf("step[0]: got %q, want %q", got.Sections[0].Steps[0], "step one")
+	}
+}
+
+func TestRecipeSectionOrdering(t *testing.T) {
+	pool := newPool(t)
+	uid := createTestUser(t, pool)
+
+	r, err := CreateRecipe(pool, uid, "Ordering Test", singleSection(), 0, 0, 1)
+	if err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM recipe WHERE rid = $1", r.RID)
+	})
+
+	// Insert with out-of-order positions
+	sections := []models.RecipeSection{
+		{Title: "Third", Steps: []string{"c"}, Position: 2},
+		{Title: "First", Steps: []string{"a"}, Position: 0},
+		{Title: "Second", Steps: []string{"b"}, Position: 1},
+	}
+	if err := SetRecipeSections(pool, r.RID, sections); err != nil {
+		t.Fatalf("SetRecipeSections: %v", err)
+	}
+
+	got, err := GetRecipe(pool, r.RID)
+	if err != nil {
+		t.Fatalf("GetRecipe: %v", err)
+	}
+	if len(got.Sections) != 3 {
+		t.Fatalf("expected 3 sections, got %d", len(got.Sections))
+	}
+	if got.Sections[0].Title != "First" {
+		t.Errorf("section[0].Title: got %q, want %q", got.Sections[0].Title, "First")
+	}
+	if got.Sections[1].Title != "Second" {
+		t.Errorf("section[1].Title: got %q, want %q", got.Sections[1].Title, "Second")
+	}
+	if got.Sections[2].Title != "Third" {
+		t.Errorf("section[2].Title: got %q, want %q", got.Sections[2].Title, "Third")
+	}
+}
+
+func TestRecipeSectionsClearedOnDelete(t *testing.T) {
+	pool := newPool(t)
+	uid := createTestUser(t, pool)
+
+	r, err := CreateRecipe(pool, uid, "Cascade Delete Test", singleSection("step1"), 0, 0, 1)
+	if err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+
+	if err := DeleteRecipe(pool, r.RID); err != nil {
+		t.Fatalf("DeleteRecipe: %v", err)
+	}
+
+	var count int
+	err = pool.QueryRow(context.Background(),
+		`SELECT COUNT(*) FROM recipe_section WHERE rid = $1`, r.RID,
+	).Scan(&count)
+	if err != nil {
+		t.Fatalf("count sections: %v", err)
+	}
+	if count != 0 {
+		t.Errorf("expected 0 sections after recipe delete, got %d", count)
+	}
+}
+
+func TestListRecipesIsPublicField(t *testing.T) {
+	pool := newPool(t)
+	uid := createTestUser(t, pool)
+
+	r, err := CreateRecipe(pool, uid, "Public Field Test", singleSection(), 0, 0, 1)
+	if err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM recipe WHERE rid = $1", r.RID)
+	})
+
+	got, err := GetRecipe(pool, r.RID)
+	if err != nil {
+		t.Fatalf("GetRecipe: %v", err)
+	}
+	if got.IsPublic {
+		t.Error("expected IsPublic=false for recipe with no Public family entry")
+	}
+}
+
+func TestListRecipesAuthorSeesPrivate(t *testing.T) {
+	pool := newPool(t)
+	uid := createTestUser(t, pool)
+
+	r, err := CreateRecipe(pool, uid, "Private Author Test", singleSection(), 0, 0, 1)
+	if err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM recipe WHERE rid = $1", r.RID)
+	})
+
+	// Author can see it
+	list, err := ListRecipes(pool, "", "", uid)
+	if err != nil {
+		t.Fatalf("ListRecipes (author): %v", err)
+	}
+	found := false
+	for _, rec := range list {
+		if rec.RID == r.RID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Error("author should see their own private recipe")
+	}
+
+	// Anonymous cannot see it
+	anonList, err := ListRecipes(pool, "", "", "")
+	if err != nil {
+		t.Fatalf("ListRecipes (anon): %v", err)
+	}
+	for _, rec := range anonList {
+		if rec.RID == r.RID {
+			t.Error("anonymous should not see private recipe")
+		}
 	}
 }

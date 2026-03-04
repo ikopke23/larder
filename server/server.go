@@ -68,6 +68,23 @@ func Start(dbConn *pgxpool.Pool, port string) error {
 	r.Post("/recipes/{rid}/photos", jwtMiddleware(handleUploadPhoto))
 	r.Handle("/uploads/*", http.StripPrefix("/uploads/", http.FileServer(http.Dir("./uploads/"))))
 
+	// Comments
+	r.Get("/recipes/{rid}/comments/count", handleCountComments)
+	r.Get("/recipes/{rid}/comments", handleListComments)
+	r.Post("/recipes/{rid}/comments", jwtMiddleware(handleCreateComment))
+	r.Delete("/comments/{cid}", jwtMiddleware(handleDeleteComment))
+	r.Patch("/comments/{cid}/hidden", jwtMiddleware(handleSetCommentHidden))
+
+	// User data (ratings, notes, cooked tracking)
+	r.Get("/recipes/{rid}/user-data", jwtMiddleware(handleGetRecipeUserData))
+	r.Put("/recipes/{rid}/user-data/rating", jwtMiddleware(handleSetRating))
+	r.Put("/recipes/{rid}/user-data/notes", jwtMiddleware(handleSetNotes))
+	r.Post("/recipes/{rid}/user-data/cooked", jwtMiddleware(handleIncrementCooked))
+
+	// User stats + comments
+	r.Get("/users/{uid}/comments", handleGetUserComments)
+	r.Get("/users/{uid}/stats", handleGetUserStats)
+
 	fmt.Printf("Larder listening on :%s\n", port)
 	return http.ListenAndServe(":"+port, r)
 }
@@ -129,6 +146,35 @@ func getUID(r *http.Request) string {
 func getUsername(r *http.Request) string {
 	v, _ := r.Context().Value(ctxUsername).(string)
 	return v
+}
+
+// tryGetUID parses an optional Bearer token and returns the uid claim.
+// Returns "" if the header is absent or the token is invalid.
+func tryGetUID(r *http.Request) string {
+	authHeader := r.Header.Get("Authorization")
+	if !strings.HasPrefix(authHeader, "Bearer ") {
+		return ""
+	}
+	tokenStr := strings.TrimPrefix(authHeader, "Bearer ")
+	secret := os.Getenv("JWT_SECRET")
+	if secret == "" {
+		secret = "dev-secret"
+	}
+	token, err := jwt.Parse(tokenStr, func(t *jwt.Token) (interface{}, error) {
+		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, fmt.Errorf("unexpected signing method")
+		}
+		return []byte(secret), nil
+	})
+	if err != nil || !token.Valid {
+		return ""
+	}
+	claims, ok := token.Claims.(jwt.MapClaims)
+	if !ok {
+		return ""
+	}
+	uid, _ := claims["uid"].(string)
+	return uid
 }
 
 func issueToken(uid, username string) (string, error) {

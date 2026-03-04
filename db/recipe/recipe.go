@@ -11,12 +11,14 @@ import (
 
 const (
 	sqlCreateRecipe = `
-        INSERT INTO recipe (author_uid, name, steps, prep_time, cook_time, servings)
-        VALUES ($1, $2, $3, $4, $5, $6)
-        RETURNING rid, author_uid, name, steps, prep_time, cook_time, servings, story_id, disable_story, created_at`
+        INSERT INTO recipe (author_uid, name, prep_time, cook_time, servings)
+        VALUES ($1, $2, $3, $4, $5)
+        RETURNING rid, author_uid, name, prep_time, cook_time, servings, story_id, disable_story, created_at`
 
 	sqlGetRecipe = `
-        SELECT rid, author_uid, name, steps, prep_time, cook_time, servings, story_id, disable_story, created_at
+        SELECT rid, author_uid, name, prep_time, cook_time, servings, story_id, disable_story, created_at,
+            EXISTS(SELECT 1 FROM recipe_family rf JOIN family f ON rf.fid = f.fid
+                   WHERE rf.rid = recipe.rid AND f.name = 'Public') AS is_public
         FROM recipe WHERE rid = $1`
 
 	sqlGetRecipeIngredients = `
@@ -29,15 +31,18 @@ const (
         JOIN equipment e ON re.eid = e.eid WHERE re.rid = $1`
 
 	sqlListRecipesBase = `
-        SELECT DISTINCT r.rid, r.author_uid, r.name, r.steps, r.prep_time, r.cook_time, r.servings, r.story_id, r.disable_story, r.created_at
+        SELECT DISTINCT r.rid, r.author_uid, r.name, r.prep_time, r.cook_time, r.servings,
+            r.story_id, r.disable_story, r.created_at,
+            EXISTS(SELECT 1 FROM recipe_family rf2 JOIN family f2 ON rf2.fid = f2.fid
+                   WHERE rf2.rid = r.rid AND f2.name = 'Public') AS is_public
         FROM recipe r`
 
 	sqlListRecipesOrder = ` ORDER BY r.created_at DESC`
 
 	sqlUpdateRecipe = `
-        UPDATE recipe SET name=$1, steps=$2, prep_time=$3, cook_time=$4, servings=$5
-        WHERE rid=$6
-        RETURNING rid, author_uid, name, steps, prep_time, cook_time, servings, story_id, disable_story, created_at`
+        UPDATE recipe SET name=$1, prep_time=$2, cook_time=$3, servings=$4
+        WHERE rid=$5
+        RETURNING rid, author_uid, name, prep_time, cook_time, servings, story_id, disable_story, created_at`
 
 	sqlDeleteRecipe = `DELETE FROM recipe WHERE rid = $1`
 
@@ -56,23 +61,69 @@ const (
         INSERT INTO recipe_family (rid, fid) VALUES ($1, $2) ON CONFLICT DO NOTHING`
 
 	sqlClearRecipeFamilies = `DELETE FROM recipe_family WHERE rid = $1`
+
+	sqlInsertSection = `
+        INSERT INTO recipe_section (rid, title, steps, position) VALUES ($1, $2, $3, $4)`
+
+	sqlGetSections = `
+        SELECT section_id, title, steps, position FROM recipe_section
+        WHERE rid = $1 ORDER BY position`
+
+	sqlClearSections = `DELETE FROM recipe_section WHERE rid = $1`
 )
 
-func CreateRecipe(conn *pgxpool.Pool, authorUID, name string, steps []string, prepTime, cookTime, servings int) (*models.Recipe, error) {
+func SetRecipeSections(conn *pgxpool.Pool, rid string, sections []models.RecipeSection) error {
+	if _, err := conn.Exec(context.Background(), sqlClearSections, rid); err != nil {
+		return fmt.Errorf("clear sections: %w", err)
+	}
+	for _, s := range sections {
+		if _, err := conn.Exec(context.Background(), sqlInsertSection, rid, s.Title, s.Steps, s.Position); err != nil {
+			return fmt.Errorf("insert section: %w", err)
+		}
+	}
+	return nil
+}
+
+func loadSections(conn *pgxpool.Pool, rid string) ([]models.RecipeSection, error) {
+	rows, err := conn.Query(context.Background(), sqlGetSections, rid)
+	if err != nil {
+		return nil, fmt.Errorf("query sections: %w", err)
+	}
+	defer rows.Close()
+
+	var sections []models.RecipeSection
+	for rows.Next() {
+		var s models.RecipeSection
+		if err := rows.Scan(&s.SectionID, &s.Title, &s.Steps, &s.Position); err != nil {
+			return nil, fmt.Errorf("scan section: %w", err)
+		}
+		sections = append(sections, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("scan sections: %w", err)
+	}
+	return sections, nil
+}
+
+func CreateRecipe(conn *pgxpool.Pool, authorUID, name string, sections []models.RecipeSection, prepTime, cookTime, servings int) (*models.Recipe, error) {
 	r := &models.Recipe{}
 	err := conn.QueryRow(context.Background(), sqlCreateRecipe,
-		authorUID, name, steps, prepTime, cookTime, servings,
-	).Scan(&r.RID, &r.AuthorUID, &r.Name, &r.Steps, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt)
+		authorUID, name, prepTime, cookTime, servings,
+	).Scan(&r.RID, &r.AuthorUID, &r.Name, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("create recipe: %w", err)
 	}
+	if err := SetRecipeSections(conn, r.RID, sections); err != nil {
+		return nil, err
+	}
+	r.Sections = sections
 	return r, nil
 }
 
 func GetRecipe(conn *pgxpool.Pool, rid string) (*models.Recipe, error) {
 	r := &models.Recipe{}
 	err := conn.QueryRow(context.Background(), sqlGetRecipe, rid).
-		Scan(&r.RID, &r.AuthorUID, &r.Name, &r.Steps, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt)
+		Scan(&r.RID, &r.AuthorUID, &r.Name, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt, &r.IsPublic)
 	if err != nil {
 		return nil, fmt.Errorf("get recipe: %w", err)
 	}
@@ -105,10 +156,17 @@ func GetRecipe(conn *pgxpool.Pool, rid string) (*models.Recipe, error) {
 		r.Equipment = append(r.Equipment, eq)
 	}
 
+	// Load sections
+	sections, err := loadSections(conn, rid)
+	if err != nil {
+		return nil, err
+	}
+	r.Sections = sections
+
 	return r, nil
 }
 
-func ListRecipes(conn *pgxpool.Pool, nameFilter, ingredientFilter string) ([]models.Recipe, error) {
+func ListRecipes(conn *pgxpool.Pool, nameFilter, ingredientFilter, userUID string) ([]models.Recipe, error) {
 	query := sqlListRecipesBase
 	args := []any{}
 	argN := 1
@@ -119,9 +177,28 @@ func ListRecipes(conn *pgxpool.Pool, nameFilter, ingredientFilter string) ([]mod
 		argN++
 	}
 
+	// Visibility filtering via WHERE EXISTS so recipes with no family rows are not eliminated
+	if userUID != "" {
+		query += fmt.Sprintf(` WHERE (
+            r.author_uid = $%d::uuid
+            OR EXISTS(SELECT 1 FROM recipe_family rf JOIN family f ON rf.fid = f.fid
+                      WHERE rf.rid = r.rid AND f.name = 'Public')
+            OR EXISTS(SELECT 1 FROM recipe_family rf JOIN user_in_family uif ON rf.fid = uif.fid
+                      WHERE rf.rid = r.rid AND uif.uid = $%d::uuid)
+        )`, argN, argN)
+		args = append(args, userUID)
+		argN++
+	} else {
+		query += ` WHERE EXISTS(
+            SELECT 1 FROM recipe_family rf
+            JOIN family f ON rf.fid = f.fid
+            WHERE rf.rid = r.rid AND f.name = 'Public'
+        )`
+	}
+
 	if nameFilter != "" {
-		query += fmt.Sprintf(` WHERE r.name ILIKE $%d`, argN)
-		args = append(args, "%"+nameFilter+"%")
+		query += fmt.Sprintf(` AND LOWER(r.name) LIKE $%d`, argN)
+		args = append(args, "%"+strings.ToLower(nameFilter)+"%")
 		argN++
 	}
 
@@ -136,7 +213,7 @@ func ListRecipes(conn *pgxpool.Pool, nameFilter, ingredientFilter string) ([]mod
 	var recipes []models.Recipe
 	for rows.Next() {
 		var r models.Recipe
-		if err := rows.Scan(&r.RID, &r.AuthorUID, &r.Name, &r.Steps, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt); err != nil {
+		if err := rows.Scan(&r.RID, &r.AuthorUID, &r.Name, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt, &r.IsPublic); err != nil {
 			return nil, err
 		}
 		recipes = append(recipes, r)
@@ -144,14 +221,18 @@ func ListRecipes(conn *pgxpool.Pool, nameFilter, ingredientFilter string) ([]mod
 	return recipes, nil
 }
 
-func UpdateRecipe(conn *pgxpool.Pool, rid, name string, steps []string, prepTime, cookTime, servings int) (*models.Recipe, error) {
+func UpdateRecipe(conn *pgxpool.Pool, rid, name string, sections []models.RecipeSection, prepTime, cookTime, servings int) (*models.Recipe, error) {
 	r := &models.Recipe{}
 	err := conn.QueryRow(context.Background(), sqlUpdateRecipe,
-		name, steps, prepTime, cookTime, servings, rid,
-	).Scan(&r.RID, &r.AuthorUID, &r.Name, &r.Steps, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt)
+		name, prepTime, cookTime, servings, rid,
+	).Scan(&r.RID, &r.AuthorUID, &r.Name, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("update recipe: %w", err)
 	}
+	if err := SetRecipeSections(conn, rid, sections); err != nil {
+		return nil, err
+	}
+	r.Sections = sections
 	return r, nil
 }
 
@@ -188,4 +269,23 @@ func AddFamilyToRecipe(conn *pgxpool.Pool, rid, fid string) error {
 func ClearRecipeFamilies(conn *pgxpool.Pool, rid string) error {
 	_, err := conn.Exec(context.Background(), sqlClearRecipeFamilies, rid)
 	return err
+}
+
+// UserCanAccessRecipe returns true if uid is the recipe author or is a member
+// of any family this recipe is shared with.
+func UserCanAccessRecipe(conn *pgxpool.Pool, rid, uid string) bool {
+	var count int
+	// author always has access
+	if conn.QueryRow(context.Background(),
+		`SELECT COUNT(*) FROM recipe WHERE rid = $1 AND author_uid = $2`, rid, uid,
+	).Scan(&count) == nil && count > 0 {
+		return true
+	}
+	// family member access
+	conn.QueryRow(context.Background(),
+		`SELECT COUNT(*) FROM recipe_family rf
+         JOIN user_in_family uif ON rf.fid = uif.fid
+         WHERE rf.rid = $1 AND uif.uid = $2`, rid, uid,
+	).Scan(&count)
+	return count > 0
 }

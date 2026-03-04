@@ -34,6 +34,18 @@ var migrations = []migrationDef{
 		up:      storyAuthorNameUp,
 		down:    storyAuthorNameDown,
 	},
+	{
+		version: 4,
+		name:    "add_photos_comments_and_recipe_user_interactions",
+		up:      addPhotosCommentsAndRecipeUserInteractionsUp,
+		down:    addPhotosCommentsAndRecipeUserInteractionsDown,
+	},
+	{
+		version: 5,
+		name:    "add_recipe_sections",
+		up:      addRecipeSectionsUp,
+		down:    addRecipeSectionsDown,
+	},
 }
 
 // Migration 1 — create_initial_schema
@@ -238,6 +250,81 @@ func (s *goSource) ReadDown(version uint) (io.ReadCloser, string, error) {
 		return nil, "", errNotFound
 	}
 	return io.NopCloser(strings.NewReader(m.down())), m.name, nil
+}
+
+// Migration 4 — add_photos_comments_and_recipe_user_interactions
+
+func addPhotosCommentsAndRecipeUserInteractionsUp() string {
+	return `
+CREATE TABLE IF NOT EXISTS recipe_photo (
+	pid         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+	rid         UUID NOT NULL REFERENCES recipe(rid) ON DELETE CASCADE,
+	name        TEXT NOT NULL,
+	link        TEXT NOT NULL,
+	uploaded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS comment (
+	cid        UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+	recipe_uid UUID NOT NULL REFERENCES recipe(rid) ON DELETE CASCADE,
+	author_uid UUID NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+	body       TEXT NOT NULL,
+	parent_cid UUID REFERENCES comment(cid) ON DELETE CASCADE,
+	hidden     BOOLEAN NOT NULL DEFAULT FALSE,
+	created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_comment_recipe ON comment(recipe_uid);
+CREATE INDEX IF NOT EXISTS idx_comment_author ON comment(author_uid);
+
+ALTER TABLE recipe_user ADD COLUMN IF NOT EXISTS rating        SMALLINT DEFAULT NULL;
+ALTER TABLE recipe_user ADD COLUMN IF NOT EXISTS notes         TEXT DEFAULT NULL;
+ALTER TABLE recipe_user ADD COLUMN IF NOT EXISTS comment_count INT NOT NULL DEFAULT 0;
+ALTER TABLE recipe_user ADD COLUMN IF NOT EXISTS times_cooked  SMALLINT NOT NULL DEFAULT 0;
+`
+}
+
+func addPhotosCommentsAndRecipeUserInteractionsDown() string {
+	return `
+ALTER TABLE recipe_user DROP COLUMN IF EXISTS times_cooked;
+ALTER TABLE recipe_user DROP COLUMN IF EXISTS comment_count;
+ALTER TABLE recipe_user DROP COLUMN IF EXISTS notes;
+ALTER TABLE recipe_user DROP COLUMN IF EXISTS rating;
+DROP INDEX IF EXISTS idx_comment_author;
+DROP INDEX IF EXISTS idx_comment_recipe;
+DROP TABLE IF EXISTS comment;
+DROP TABLE IF EXISTS recipe_photo;
+`
+}
+
+// Migration 5 — add_recipe_sections
+
+func addRecipeSectionsUp() string {
+	return `
+CREATE TABLE recipe_section (
+    section_id  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    rid         UUID NOT NULL REFERENCES recipe(rid) ON DELETE CASCADE,
+    title       TEXT NOT NULL DEFAULT '',
+    steps       TEXT[] NOT NULL DEFAULT '{}',
+    position    SMALLINT NOT NULL
+);
+INSERT INTO recipe_section (rid, title, steps, position)
+    SELECT rid, '', steps, 0
+    FROM recipe
+    WHERE steps IS NOT NULL AND array_length(steps, 1) > 0;
+ALTER TABLE recipe DROP COLUMN steps;
+`
+}
+
+func addRecipeSectionsDown() string {
+	return `
+ALTER TABLE recipe ADD COLUMN steps TEXT[];
+UPDATE recipe r SET steps = (
+    SELECT steps FROM recipe_section rs
+    WHERE rs.rid = r.rid ORDER BY rs.position LIMIT 1
+);
+DROP TABLE recipe_section;
+`
 }
 
 // RunMigrations opens a database connection and applies all pending migrations.

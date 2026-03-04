@@ -10,24 +10,27 @@ import (
 	dbingredient "github.com/ikopke23/larder/db/ingredient"
 	dbrecipe "github.com/ikopke23/larder/db/recipe"
 	dbstory "github.com/ikopke23/larder/db/story"
+	dbusers "github.com/ikopke23/larder/db/users"
 	"github.com/ikopke23/larder/models"
 )
 
 type recipeBody struct {
 	Name        string                    `json:"name"`
-	Steps       []string                  `json:"steps"`
+	Sections    []models.RecipeSection    `json:"sections"`
 	PrepTime    int                       `json:"prep_time"`
 	CookTime    int                       `json:"cook_time"`
 	Servings    int                       `json:"servings"`
 	Ingredients []models.RecipeIngredient `json:"ingredients"`
 	Equipment   []models.RecipeEquipment  `json:"equipment"`
 	FamilyIDs   []string                  `json:"family_ids"`
+	IsPublic    *bool                     `json:"is_public"`
 }
 
 func handleListRecipes(w http.ResponseWriter, r *http.Request) {
 	name := r.URL.Query().Get("name")
 	ing := r.URL.Query().Get("ingredient")
-	recipes, err := dbrecipe.ListRecipes(conn, name, ing)
+	uid := tryGetUID(r)
+	recipes, err := dbrecipe.ListRecipes(conn, name, ing, uid)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list recipes")
 		return
@@ -45,7 +48,7 @@ func handleCreateRecipe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	uid := getUID(r)
-	recipe, err := dbrecipe.CreateRecipe(conn, uid, body.Name, body.Steps, body.PrepTime, body.CookTime, body.Servings)
+	recipe, err := dbrecipe.CreateRecipe(conn, uid, body.Name, body.Sections, body.PrepTime, body.CookTime, body.Servings)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create recipe")
 		return
@@ -69,9 +72,11 @@ func handleCreateRecipe(w http.ResponseWriter, r *http.Request) {
 		dbrecipe.AddEquipmentToRecipe(conn, recipe.RID, eq.EID)
 	}
 
-	// Assign families (always include Public)
-	if publicFID, err := dbfamily.GetOrCreatePublicFamily(conn); err == nil {
-		dbrecipe.AddFamilyToRecipe(conn, recipe.RID, publicFID)
+	// Assign families (conditionally include Public)
+	if body.IsPublic == nil || *body.IsPublic {
+		if publicFID, err := dbfamily.GetOrCreatePublicFamily(conn); err == nil {
+			dbrecipe.AddFamilyToRecipe(conn, recipe.RID, publicFID)
+		}
 	}
 	for _, fid := range body.FamilyIDs {
 		dbrecipe.AddFamilyToRecipe(conn, recipe.RID, fid)
@@ -92,6 +97,16 @@ func handleGetRecipe(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusNotFound, "recipe not found")
 		return
+	}
+	if !recipe.IsPublic {
+		uid := tryGetUID(r)
+		if uid == "" || !dbrecipe.UserCanAccessRecipe(conn, rid, uid) {
+			writeError(w, http.StatusNotFound, "recipe not found")
+			return
+		}
+	}
+	if username, err := dbusers.GetUsernameByUID(conn, recipe.AuthorUID); err == nil {
+		recipe.AuthorUsername = username
 	}
 	writeJSON(w, http.StatusOK, recipe)
 }
@@ -115,7 +130,7 @@ func handleUpdateRecipe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	recipe, err := dbrecipe.UpdateRecipe(conn, rid, body.Name, body.Steps, body.PrepTime, body.CookTime, body.Servings)
+	recipe, err := dbrecipe.UpdateRecipe(conn, rid, body.Name, body.Sections, body.PrepTime, body.CookTime, body.Servings)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update recipe")
 		return
@@ -141,10 +156,12 @@ func handleUpdateRecipe(w http.ResponseWriter, r *http.Request) {
 		dbrecipe.AddEquipmentToRecipe(conn, recipe.RID, eq.EID)
 	}
 
-	// Replace families (always include Public)
+	// Replace families (conditionally include Public)
 	dbrecipe.ClearRecipeFamilies(conn, rid)
-	if publicFID, err := dbfamily.GetOrCreatePublicFamily(conn); err == nil {
-		dbrecipe.AddFamilyToRecipe(conn, rid, publicFID)
+	if body.IsPublic == nil || *body.IsPublic {
+		if publicFID, err := dbfamily.GetOrCreatePublicFamily(conn); err == nil {
+			dbrecipe.AddFamilyToRecipe(conn, rid, publicFID)
+		}
 	}
 	for _, fid := range body.FamilyIDs {
 		dbrecipe.AddFamilyToRecipe(conn, rid, fid)
