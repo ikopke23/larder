@@ -46,6 +46,7 @@ var migrations = []migrationDef{
 		up:      addRecipeSectionsUp,
 		down:    addRecipeSectionsDown,
 	},
+	{6, "add_ingredient_position_and_section", addIngredientPositionAndSectionUp, addIngredientPositionAndSectionDown},
 }
 
 // Migration 1 — create_initial_schema
@@ -324,6 +325,22 @@ UPDATE recipe r SET steps = (
     WHERE rs.rid = r.rid ORDER BY rs.position LIMIT 1
 );
 DROP TABLE recipe_section;
+`
+}
+
+// Migration 6 — add_ingredient_position_and_section
+
+func addIngredientPositionAndSectionUp() string {
+	return `
+ALTER TABLE recipe_ingredient ADD COLUMN IF NOT EXISTS position    SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE recipe_ingredient ADD COLUMN IF NOT EXISTS ing_section TEXT     NOT NULL DEFAULT '';
+`
+}
+
+func addIngredientPositionAndSectionDown() string {
+	return `
+ALTER TABLE recipe_ingredient DROP COLUMN IF EXISTS ing_section;
+ALTER TABLE recipe_ingredient DROP COLUMN IF EXISTS position;
 `
 }
 

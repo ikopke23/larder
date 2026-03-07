@@ -83,6 +83,8 @@ CREATE TABLE IF NOT EXISTS recipe_ingredient (
 	iid         UUID NOT NULL REFERENCES ingredient(iid),
 	quantity    NUMERIC,
 	unit        TEXT,
+	position    SMALLINT NOT NULL DEFAULT 0,
+	ing_section TEXT     NOT NULL DEFAULT '',
 	PRIMARY KEY (rid, iid)
 );
 

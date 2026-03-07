@@ -7,6 +7,8 @@ type RecipeIngredient struct {
 	Name     string  `json:"name"`
 	Quantity float64 `json:"quantity"`
 	Unit     string  `json:"unit"`
+	Section  string  `json:"section"`
+	Position int     `json:"position"`
 }
 
 type RecipeEquipment struct {

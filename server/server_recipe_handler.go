@@ -55,12 +55,12 @@ func handleCreateRecipe(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Upsert ingredients
-	for _, ri := range body.Ingredients {
+	for pos, ri := range body.Ingredients {
 		ing, err := dbingredient.GetOrCreateIngredient(conn, ri.Name)
 		if err != nil {
 			continue
 		}
-		dbrecipe.AddIngredientToRecipe(conn, recipe.RID, ing.IID, ri.Quantity, ri.Unit)
+		dbrecipe.AddIngredientToRecipe(conn, recipe.RID, ing.IID, ri.Quantity, ri.Unit, ri.Section, pos)
 	}
 
 	// Upsert equipment
@@ -138,12 +138,12 @@ func handleUpdateRecipe(w http.ResponseWriter, r *http.Request) {
 
 	// Replace ingredients
 	dbrecipe.ClearRecipeIngredients(conn, rid)
-	for _, ri := range body.Ingredients {
+	for pos, ri := range body.Ingredients {
 		ing, err := dbingredient.GetOrCreateIngredient(conn, ri.Name)
 		if err != nil {
 			continue
 		}
-		dbrecipe.AddIngredientToRecipe(conn, recipe.RID, ing.IID, ri.Quantity, ri.Unit)
+		dbrecipe.AddIngredientToRecipe(conn, recipe.RID, ing.IID, ri.Quantity, ri.Unit, ri.Section, pos)
 	}
 
 	// Replace equipment

@@ -22,9 +22,10 @@ const (
         FROM recipe WHERE rid = $1`
 
 	sqlGetRecipeIngredients = `
-        SELECT i.iid, i.name, ri.quantity, ri.unit
+        SELECT i.iid, i.name, ri.quantity, ri.unit, ri.ing_section, ri.position
         FROM recipe_ingredient ri JOIN ingredient i ON ri.iid = i.iid
-        WHERE ri.rid = $1`
+        WHERE ri.rid = $1
+        ORDER BY ri.position`
 
 	sqlGetRecipeEquipment = `
         SELECT e.eid, e.name FROM recipe_equipment re
@@ -47,8 +48,11 @@ const (
 	sqlDeleteRecipe = `DELETE FROM recipe WHERE rid = $1`
 
 	sqlAddIngredientToRecipe = `
-        INSERT INTO recipe_ingredient (rid, iid, quantity, unit) VALUES ($1, $2, $3, $4)
-        ON CONFLICT (rid, iid) DO UPDATE SET quantity = EXCLUDED.quantity, unit = EXCLUDED.unit`
+        INSERT INTO recipe_ingredient (rid, iid, quantity, unit, ing_section, position)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        ON CONFLICT (rid, iid) DO UPDATE
+          SET quantity = EXCLUDED.quantity, unit = EXCLUDED.unit,
+              ing_section = EXCLUDED.ing_section, position = EXCLUDED.position`
 
 	sqlAddEquipmentToRecipe = `
         INSERT INTO recipe_equipment (rid, eid) VALUES ($1, $2) ON CONFLICT DO NOTHING`
@@ -136,7 +140,7 @@ func GetRecipe(conn *pgxpool.Pool, rid string) (*models.Recipe, error) {
 	defer ingRows.Close()
 	for ingRows.Next() {
 		var ri models.RecipeIngredient
-		if err := ingRows.Scan(&ri.IID, &ri.Name, &ri.Quantity, &ri.Unit); err != nil {
+		if err := ingRows.Scan(&ri.IID, &ri.Name, &ri.Quantity, &ri.Unit, &ri.Section, &ri.Position); err != nil {
 			return nil, err
 		}
 		r.Ingredients = append(r.Ingredients, ri)
@@ -209,6 +213,8 @@ func ListRecipes(conn *pgxpool.Pool, nameFilter, ingredientFilter, userUID strin
 		return nil, fmt.Errorf("list recipes: %w", err)
 	}
 	defer rows.Close()
+	
+	// slog.Info("user uid: ", userUID, "end userid", "List Recipes query", query)
 
 	var recipes []models.Recipe
 	for rows.Next() {
@@ -241,8 +247,8 @@ func DeleteRecipe(conn *pgxpool.Pool, rid string) error {
 	return err
 }
 
-func AddIngredientToRecipe(conn *pgxpool.Pool, rid, iid string, quantity float64, unit string) error {
-	_, err := conn.Exec(context.Background(), sqlAddIngredientToRecipe, rid, iid, quantity, unit)
+func AddIngredientToRecipe(conn *pgxpool.Pool, rid, iid string, quantity float64, unit, section string, position int) error {
+	_, err := conn.Exec(context.Background(), sqlAddIngredientToRecipe, rid, iid, quantity, unit, section, position)
 	return err
 }
 

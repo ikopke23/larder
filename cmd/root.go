@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 
 	"github.com/ikopke23/larder/db"
@@ -24,6 +25,10 @@ var rootCmd = &cobra.Command{
 	Use:   "larder",
 	Short: "Larder recipe API server",
 	RunE: func(cmd *cobra.Command, args []string) error {
+		slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
+			Level: slog.LevelDebug,
+		})))
+
 		if err := db.RunMigrations(); err != nil {
 			return fmt.Errorf("migrations failed: %w", err)
 		}

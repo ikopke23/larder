@@ -3,7 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
+	"log/slog"
 	"net/http"
 
 	dbfamily "github.com/ikopke23/larder/db/family"
@@ -70,14 +70,14 @@ func handleLogin(w http.ResponseWriter, r *http.Request) {
 
 	user, err := dbusers.GetUserByUsername(conn, body.Username)
 	if err != nil {
-		fmt.Printf("login: user lookup failed for %q: %v\n", body.Username, err)
+		slog.Error("login: user lookup failed", "username", body.Username, "err", err)
 		writeError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
 
 	hash := hashPassword(body.Password, user.PasswordSalt)
 	if hash != user.PasswordHash {
-		fmt.Printf("login: password mismatch for %q\n", body.Username)
+		slog.Warn("login: password mismatch", "username", body.Username)
 		writeError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}

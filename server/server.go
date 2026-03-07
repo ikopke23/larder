@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -85,7 +86,7 @@ func Start(dbConn *pgxpool.Pool, port string) error {
 	r.Get("/users/{uid}/comments", handleGetUserComments)
 	r.Get("/users/{uid}/stats", handleGetUserStats)
 
-	fmt.Printf("Larder listening on :%s\n", port)
+	slog.Info("server started", "port", port)
 	return http.ListenAndServe(":"+port, r)
 }
 
@@ -167,10 +168,12 @@ func tryGetUID(r *http.Request) string {
 		return []byte(secret), nil
 	})
 	if err != nil || !token.Valid {
+		slog.Debug("token.claims not valid")
 		return ""
 	}
 	claims, ok := token.Claims.(jwt.MapClaims)
 	if !ok {
+		slog.Debug("token.claims not okay")
 		return ""
 	}
 	uid, _ := claims["uid"].(string)
