@@ -47,6 +47,12 @@ var migrations = []migrationDef{
 		down:    addRecipeSectionsDown,
 	},
 	{6, "add_ingredient_position_and_section", addIngredientPositionAndSectionUp, addIngredientPositionAndSectionDown},
+	{
+		version: 7,
+		name: "add_macros_to_recipe", 
+		up: addMacrosUp, 
+		down: addMacrosDown,
+	},
 }
 
 // Migration 1 — create_initial_schema
@@ -342,6 +348,25 @@ func addIngredientPositionAndSectionDown() string {
 ALTER TABLE recipe_ingredient DROP COLUMN IF EXISTS ing_section;
 ALTER TABLE recipe_ingredient DROP COLUMN IF EXISTS position;
 `
+}
+
+// Migration 7 - add in macros fields to recipe
+
+func addMacrosUp() string {
+	return `
+	ALTER TABLE recipe ADD COLUMN IF NOT EXISTS carbs 		SMALLINT default 0;
+	ALTER TABLE recipe ADD COLUMN IF NOT EXISTS proteins 	SMALLINT default 0;
+	ALTER TABLE recipe ADD COLUMN IF NOT EXISTS fats 		SMALLINT default 0;
+	ALTER TABLE recipe ADD COLUMN IF NOT EXISTS calories 	SMALLINT default 0;
+	`
+}
+func addMacrosDown() string {
+	return `
+	ALTER TABLE recipe DROP COLUMN IF NOT EXISTS carbs 		SMALLINT default 0;
+	ALTER TABLE recipe DROP COLUMN IF NOT EXISTS proteins 	SMALLINT default 0;
+	ALTER TABLE recipe DROP COLUMN IF NOT EXISTS fats 		SMALLINT default 0;
+	ALTER TABLE recipe DROP COLUMN IF NOT EXISTS calories 	SMALLINT default 0;
+	`
 }
 
 // RunMigrations opens a database connection and applies all pending migrations.

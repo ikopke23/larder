@@ -7,7 +7,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	dbfamily "github.com/ikopke23/larder/db/family"
 	dbusers "github.com/ikopke23/larder/db/users"
-	"github.com/ikopke23/larder/models"
 )
 
 func handleListFamilies(w http.ResponseWriter, r *http.Request) {
@@ -17,10 +16,7 @@ func handleListFamilies(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list families")
 		return
 	}
-	if families == nil {
-		families = []models.Family{}
-	}
-	writeJSON(w, http.StatusOK, families)
+	writeJSON(w, http.StatusOK, coalesceSlice(families))
 }
 
 func handleCreateFamily(w http.ResponseWriter, r *http.Request) {

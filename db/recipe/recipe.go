@@ -11,14 +11,15 @@ import (
 
 const (
 	sqlCreateRecipe = `
-        INSERT INTO recipe (author_uid, name, prep_time, cook_time, servings)
-        VALUES ($1, $2, $3, $4, $5)
+        INSERT INTO recipe (author_uid, name, prep_time, cook_time, servings, calories, carbs, proteins, fats)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         RETURNING rid, author_uid, name, prep_time, cook_time, servings, story_id, disable_story, created_at`
 
 	sqlGetRecipe = `
         SELECT rid, author_uid, name, prep_time, cook_time, servings, story_id, disable_story, created_at,
             EXISTS(SELECT 1 FROM recipe_family rf JOIN family f ON rf.fid = f.fid
-                   WHERE rf.rid = recipe.rid AND f.name = 'Public') AS is_public
+                   WHERE rf.rid = recipe.rid AND f.name = 'Public') AS is_public,
+				   calories, carbs, proteins, fats
         FROM recipe WHERE rid = $1`
 
 	sqlGetRecipeIngredients = `
@@ -35,7 +36,8 @@ const (
         SELECT DISTINCT r.rid, r.author_uid, r.name, r.prep_time, r.cook_time, r.servings,
             r.story_id, r.disable_story, r.created_at,
             EXISTS(SELECT 1 FROM recipe_family rf2 JOIN family f2 ON rf2.fid = f2.fid
-                   WHERE rf2.rid = r.rid AND f2.name = 'Public') AS is_public
+                   WHERE rf2.rid = r.rid AND f2.name = 'Public') AS is_public,
+            r.calories, r.carbs, r.proteins, r.fats
         FROM recipe r`
 
 	sqlListRecipesOrder = ` ORDER BY r.created_at DESC`
@@ -109,10 +111,10 @@ func loadSections(conn *pgxpool.Pool, rid string) ([]models.RecipeSection, error
 	return sections, nil
 }
 
-func CreateRecipe(conn *pgxpool.Pool, authorUID, name string, sections []models.RecipeSection, prepTime, cookTime, servings int) (*models.Recipe, error) {
+func CreateRecipe(conn *pgxpool.Pool, authorUID, name string, sections []models.RecipeSection, prepTime int, cookTime int, servings int, calories int, carbs int, proteins int, fats int) (*models.Recipe, error) {
 	r := &models.Recipe{}
 	err := conn.QueryRow(context.Background(), sqlCreateRecipe,
-		authorUID, name, prepTime, cookTime, servings,
+		authorUID, name, prepTime, cookTime, servings, calories, carbs, proteins, fats,
 	).Scan(&r.RID, &r.AuthorUID, &r.Name, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("create recipe: %w", err)
@@ -127,7 +129,7 @@ func CreateRecipe(conn *pgxpool.Pool, authorUID, name string, sections []models.
 func GetRecipe(conn *pgxpool.Pool, rid string) (*models.Recipe, error) {
 	r := &models.Recipe{}
 	err := conn.QueryRow(context.Background(), sqlGetRecipe, rid).
-		Scan(&r.RID, &r.AuthorUID, &r.Name, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt, &r.IsPublic)
+		Scan(&r.RID, &r.AuthorUID, &r.Name, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt, &r.IsPublic, &r.Calories, &r.Carbs, &r.Proteins, &r.Fats )
 	if err != nil {
 		return nil, fmt.Errorf("get recipe: %w", err)
 	}
@@ -219,7 +221,8 @@ func ListRecipes(conn *pgxpool.Pool, nameFilter, ingredientFilter, userUID strin
 	var recipes []models.Recipe
 	for rows.Next() {
 		var r models.Recipe
-		if err := rows.Scan(&r.RID, &r.AuthorUID, &r.Name, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt, &r.IsPublic); err != nil {
+		err := rows.Scan(&r.RID, &r.AuthorUID, &r.Name, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt, &r.IsPublic, &r.Calories, &r.Carbs, &r.Proteins, &r.Fats)
+		 if err != nil {
 			return nil, err
 		}
 		recipes = append(recipes, r)

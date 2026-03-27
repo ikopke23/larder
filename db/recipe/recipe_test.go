@@ -55,7 +55,7 @@ func TestCreateRecipe(t *testing.T) {
 	pool := newPool(t)
 	uid := createTestUser(t, pool)
 
-	r, err := CreateRecipe(pool, uid, "Pasta", singleSection("boil water", "cook pasta"), 5, 15, 4)
+	r, err := CreateRecipe(pool, uid, "Pasta", singleSection("boil water", "cook pasta"), 5, 15, 4, 0, 0, 0, 0)
 	if err != nil {
 		t.Fatalf("CreateRecipe: %v", err)
 	}
@@ -84,7 +84,7 @@ func TestGetRecipe(t *testing.T) {
 	pool := newPool(t)
 	uid := createTestUser(t, pool)
 
-	created, err := CreateRecipe(pool, uid, "Soup", singleSection("boil"), 2, 20, 2)
+	created, err := CreateRecipe(pool, uid, "Soup", singleSection("boil"), 2, 20, 2, 0, 0, 0, 0)
 	if err != nil {
 		t.Fatalf("setup CreateRecipe: %v", err)
 	}
@@ -108,7 +108,7 @@ func TestListRecipes(t *testing.T) {
 	pool := newPool(t)
 	uid := createTestUser(t, pool)
 
-	r, err := CreateRecipe(pool, uid, "Listable Dish", singleSection(), 0, 0, 1)
+	r, err := CreateRecipe(pool, uid, "Listable Dish", singleSection(), 0, 0, 1, 0, 0, 0, 0)
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestUpdateRecipe(t *testing.T) {
 	pool := newPool(t)
 	uid := createTestUser(t, pool)
 
-	r, err := CreateRecipe(pool, uid, "Old Name", singleSection(), 0, 0, 1)
+	r, err := CreateRecipe(pool, uid, "Old Name", singleSection(), 0, 0, 1, 0, 0, 0, 0)
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}
@@ -191,7 +191,7 @@ func TestDeleteRecipe(t *testing.T) {
 	pool := newPool(t)
 	uid := createTestUser(t, pool)
 
-	r, err := CreateRecipe(pool, uid, "Delete Me", singleSection(), 0, 0, 1)
+	r, err := CreateRecipe(pool, uid, "Delete Me", singleSection(), 0, 0, 1, 0, 0, 0, 0)
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}
@@ -210,7 +210,7 @@ func TestAddIngredientToRecipe(t *testing.T) {
 	pool := newPool(t)
 	uid := createTestUser(t, pool)
 
-	r, err := CreateRecipe(pool, uid, "Ingredient Test", singleSection(), 0, 0, 1)
+	r, err := CreateRecipe(pool, uid, "Ingredient Test", singleSection(), 0, 0, 1, 0, 0, 0, 0)
 	if err != nil {
 		t.Fatalf("setup CreateRecipe: %v", err)
 	}
@@ -226,7 +226,7 @@ func TestAddIngredientToRecipe(t *testing.T) {
 		t.Fatalf("setup ingredient: %v", err)
 	}
 
-	if err := AddIngredientToRecipe(pool, r.RID, iid, 2.5, "cups"); err != nil {
+	if err := AddIngredientToRecipe(pool, r.RID, iid, 2.5, "cups", "", 0); err != nil {
 		t.Fatalf("AddIngredientToRecipe: %v", err)
 	}
 
@@ -249,7 +249,7 @@ func TestClearRecipeIngredients(t *testing.T) {
 	pool := newPool(t)
 	uid := createTestUser(t, pool)
 
-	r, err := CreateRecipe(pool, uid, "Clear Ing Test", singleSection(), 0, 0, 1)
+	r, err := CreateRecipe(pool, uid, "Clear Ing Test", singleSection(), 0, 0, 1, 0, 0, 0, 0)
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}
@@ -262,7 +262,7 @@ func TestClearRecipeIngredients(t *testing.T) {
 		`INSERT INTO ingredient (name) VALUES ('testsugar') ON CONFLICT (name) DO UPDATE SET name=EXCLUDED.name RETURNING iid`,
 	).Scan(&iid)
 
-	_ = AddIngredientToRecipe(pool, r.RID, iid, 1, "tsp")
+	_ = AddIngredientToRecipe(pool, r.RID, iid, 1, "tsp", "", 0)
 
 	if err := ClearRecipeIngredients(pool, r.RID); err != nil {
 		t.Fatalf("ClearRecipeIngredients: %v", err)
@@ -281,7 +281,7 @@ func TestSetRecipeSections(t *testing.T) {
 	pool := newPool(t)
 	uid := createTestUser(t, pool)
 
-	r, err := CreateRecipe(pool, uid, "Section Test", singleSection(), 0, 0, 1)
+	r, err := CreateRecipe(pool, uid, "Section Test", singleSection(), 0, 0, 1, 0, 0, 0, 0)
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}
@@ -319,7 +319,7 @@ func TestSetRecipeSectionsReplace(t *testing.T) {
 	pool := newPool(t)
 	uid := createTestUser(t, pool)
 
-	r, err := CreateRecipe(pool, uid, "Replace Section Test", singleSection("step1"), 0, 0, 1)
+	r, err := CreateRecipe(pool, uid, "Replace Section Test", singleSection("step1"), 0, 0, 1, 0, 0, 0, 0)
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}
@@ -349,7 +349,7 @@ func TestGetRecipeLoadsSections(t *testing.T) {
 	pool := newPool(t)
 	uid := createTestUser(t, pool)
 
-	r, err := CreateRecipe(pool, uid, "Load Sections Test", singleSection("step one", "step two"), 0, 0, 1)
+	r, err := CreateRecipe(pool, uid, "Load Sections Test", singleSection("step one", "step two"), 0, 0, 1, 0, 0, 0, 0)
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}
@@ -376,7 +376,7 @@ func TestRecipeSectionOrdering(t *testing.T) {
 	pool := newPool(t)
 	uid := createTestUser(t, pool)
 
-	r, err := CreateRecipe(pool, uid, "Ordering Test", singleSection(), 0, 0, 1)
+	r, err := CreateRecipe(pool, uid, "Ordering Test", singleSection(), 0, 0, 1, 0, 0, 0, 0)
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}
@@ -416,7 +416,7 @@ func TestRecipeSectionsClearedOnDelete(t *testing.T) {
 	pool := newPool(t)
 	uid := createTestUser(t, pool)
 
-	r, err := CreateRecipe(pool, uid, "Cascade Delete Test", singleSection("step1"), 0, 0, 1)
+	r, err := CreateRecipe(pool, uid, "Cascade Delete Test", singleSection("step1"), 0, 0, 1, 0, 0, 0, 0)
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}
@@ -441,7 +441,7 @@ func TestListRecipesIsPublicField(t *testing.T) {
 	pool := newPool(t)
 	uid := createTestUser(t, pool)
 
-	r, err := CreateRecipe(pool, uid, "Public Field Test", singleSection(), 0, 0, 1)
+	r, err := CreateRecipe(pool, uid, "Public Field Test", singleSection(), 0, 0, 1, 0, 0, 0, 0)
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}
@@ -462,7 +462,7 @@ func TestListRecipesAuthorSeesPrivate(t *testing.T) {
 	pool := newPool(t)
 	uid := createTestUser(t, pool)
 
-	r, err := CreateRecipe(pool, uid, "Private Author Test", singleSection(), 0, 0, 1)
+	r, err := CreateRecipe(pool, uid, "Private Author Test", singleSection(), 0, 0, 1, 0, 0, 0, 0)
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}

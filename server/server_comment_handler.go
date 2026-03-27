@@ -9,7 +9,6 @@ import (
 	dbcomment "github.com/ikopke23/larder/db/comment"
 	dbrecipe "github.com/ikopke23/larder/db/recipe"
 	dbrecipeuser "github.com/ikopke23/larder/db/recipeuser"
-	"github.com/ikopke23/larder/models"
 )
 
 func handleListComments(w http.ResponseWriter, r *http.Request) {
@@ -28,9 +27,7 @@ func handleListComments(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list comments")
 		return
 	}
-	if comments == nil {
-		comments = []models.Comment{}
-	}
+	comments = coalesceSlice(comments)
 
 	for i := range comments {
 		replies, err := dbcomment.GetReplies(conn, comments[i].CID)
@@ -78,8 +75,7 @@ func handleDeleteComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "comment not found")
 		return
 	}
-	if comment.AuthorUID != uid {
-		writeError(w, http.StatusForbidden, "not the author")
+	if !requireOwner(w, comment.AuthorUID, uid) {
 		return
 	}
 	if err := dbcomment.DeleteComment(conn, cid); err != nil {

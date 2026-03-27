@@ -5,7 +5,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	dbusers "github.com/ikopke23/larder/db/users"
-	"github.com/ikopke23/larder/models"
 )
 
 func handleGetUserComments(w http.ResponseWriter, r *http.Request) {
@@ -16,10 +15,7 @@ func handleGetUserComments(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to get user comments")
 		return
 	}
-	if comments == nil {
-		comments = []models.CommentWithRecipe{}
-	}
-	writeJSON(w, http.StatusOK, comments)
+	writeJSON(w, http.StatusOK, coalesceSlice(comments))
 }
 
 func handleGetUserStats(w http.ResponseWriter, r *http.Request) {

@@ -24,6 +24,10 @@ type recipeBody struct {
 	Equipment   []models.RecipeEquipment  `json:"equipment"`
 	FamilyIDs   []string                  `json:"family_ids"`
 	IsPublic    *bool                     `json:"is_public"`
+	Calories	int						  `json:"calories"`
+	Carbs	    int						  `json:"carbs"`
+	Proteins	int					  	  `json:"proteins"`
+	Fats	    int						  `json:"fats"`
 }
 
 func handleListRecipes(w http.ResponseWriter, r *http.Request) {
@@ -35,10 +39,7 @@ func handleListRecipes(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list recipes")
 		return
 	}
-	if recipes == nil {
-		recipes = []models.Recipe{}
-	}
-	writeJSON(w, http.StatusOK, recipes)
+	writeJSON(w, http.StatusOK, coalesceSlice(recipes))
 }
 
 func handleCreateRecipe(w http.ResponseWriter, r *http.Request) {
@@ -48,7 +49,7 @@ func handleCreateRecipe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	uid := getUID(r)
-	recipe, err := dbrecipe.CreateRecipe(conn, uid, body.Name, body.Sections, body.PrepTime, body.CookTime, body.Servings)
+	recipe, err := dbrecipe.CreateRecipe(conn, uid, body.Name, body.Sections, body.PrepTime, body.CookTime, body.Servings, body.Calories, body.Carbs, body.Proteins, body.Fats)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create recipe")
 		return
@@ -125,8 +126,7 @@ func handleUpdateRecipe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	uid := getUID(r)
-	if existing.AuthorUID != uid {
-		writeError(w, http.StatusForbidden, "not the author")
+	if !requireOwner(w, existing.AuthorUID, uid) {
 		return
 	}
 
@@ -183,8 +183,7 @@ func handleDeleteRecipe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	uid := getUID(r)
-	if existing.AuthorUID != uid {
-		writeError(w, http.StatusForbidden, "not the author")
+	if !requireOwner(w, existing.AuthorUID, uid) {
 		return
 	}
 	if err := dbrecipe.DeleteRecipe(conn, rid); err != nil {
@@ -210,8 +209,7 @@ func handleAssignStory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	uid := getUID(r)
-	if existing.AuthorUID != uid {
-		writeError(w, http.StatusForbidden, "not the author")
+	if !requireOwner(w, existing.AuthorUID, uid) {
 		return
 	}
 	if err := dbstory.AssignStoryToRecipe(conn, rid, body.StoryID, body.DisableStory); err != nil {

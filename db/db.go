@@ -65,6 +65,10 @@ CREATE TABLE IF NOT EXISTS recipe (
 	prep_time     SMALLINT,
 	cook_time     SMALLINT,
 	servings      SMALLINT,
+	calories	  SMALLINT DEFAULT 0,
+	carbs 		  SMALLINT DEFAULT 0,
+	proteins	  SMALLINT DEFAULT 0,
+	fats 		  SMALLINT DEFAULT 0,
 	story_id      UUID REFERENCES story(sid) ON DELETE SET NULL,
 	disable_story BOOLEAN NOT NULL DEFAULT FALSE,
 	created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()

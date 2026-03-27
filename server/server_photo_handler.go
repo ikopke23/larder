@@ -10,7 +10,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	dbphoto "github.com/ikopke23/larder/db/photo"
 	dbrecipe "github.com/ikopke23/larder/db/recipe"
-	"github.com/ikopke23/larder/models"
 )
 
 func handleListPhotos(w http.ResponseWriter, r *http.Request) {
@@ -20,10 +19,7 @@ func handleListPhotos(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list photos")
 		return
 	}
-	if photos == nil {
-		photos = []models.RecipePhoto{}
-	}
-	writeJSON(w, http.StatusOK, photos)
+	writeJSON(w, http.StatusOK, coalesceSlice(photos))
 }
 
 func handleUploadPhoto(w http.ResponseWriter, r *http.Request) {
@@ -35,8 +31,7 @@ func handleUploadPhoto(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	uid := getUID(r)
-	if existing.AuthorUID != uid {
-		writeError(w, http.StatusForbidden, "not the author")
+	if !requireOwner(w, existing.AuthorUID, uid) {
 		return
 	}
 

@@ -27,9 +27,14 @@ const (
 )
 
 var conn *pgxpool.Pool
+var jwtSecret string
 
 func Start(dbConn *pgxpool.Pool, port string) error {
 	conn = dbConn
+	jwtSecret = os.Getenv("JWT_SECRET")
+	if jwtSecret == "" {
+		jwtSecret = "dev-secret"
+	}
 	r := chi.NewRouter()
 
 	r.Use(middleware.Logger)
@@ -111,16 +116,12 @@ func jwtMiddleware(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		tokenStr := strings.TrimPrefix(authHeader, "Bearer ")
-		secret := os.Getenv("JWT_SECRET")
-		if secret == "" {
-			secret = "dev-secret"
-		}
 
 		token, err := jwt.Parse(tokenStr, func(t *jwt.Token) (interface{}, error) {
 			if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
 				return nil, fmt.Errorf("unexpected signing method")
 			}
-			return []byte(secret), nil
+			return []byte(jwtSecret), nil
 		})
 		if err != nil || !token.Valid {
 			writeError(w, http.StatusUnauthorized, "invalid token")
@@ -157,15 +158,11 @@ func tryGetUID(r *http.Request) string {
 		return ""
 	}
 	tokenStr := strings.TrimPrefix(authHeader, "Bearer ")
-	secret := os.Getenv("JWT_SECRET")
-	if secret == "" {
-		secret = "dev-secret"
-	}
 	token, err := jwt.Parse(tokenStr, func(t *jwt.Token) (interface{}, error) {
 		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("unexpected signing method")
 		}
-		return []byte(secret), nil
+		return []byte(jwtSecret), nil
 	})
 	if err != nil || !token.Valid {
 		slog.Debug("token.claims not valid")
@@ -181,17 +178,13 @@ func tryGetUID(r *http.Request) string {
 }
 
 func issueToken(uid, username string) (string, error) {
-	secret := os.Getenv("JWT_SECRET")
-	if secret == "" {
-		secret = "dev-secret"
-	}
 	claims := jwt.MapClaims{
 		"uid":      uid,
 		"username": username,
 		"exp":      time.Now().Add(72 * time.Hour).Unix(),
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return token.SignedString([]byte(secret))
+	return token.SignedString([]byte(jwtSecret))
 }
 
 func hashPassword(password, salt string) string {
@@ -215,5 +208,23 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {
+	slog.Error(msg)
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// requireOwner writes a 403 and returns false when ownerUID != requestUID.
+func requireOwner(w http.ResponseWriter, ownerUID, requestUID string) bool {
+	if ownerUID != requestUID {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return false
+	}
+	return true
+}
+
+// coalesceSlice returns an empty slice instead of nil so JSON encodes as [].
+func coalesceSlice[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
 }

@@ -6,7 +6,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	dbstory "github.com/ikopke23/larder/db/story"
-	"github.com/ikopke23/larder/models"
 )
 
 func handleCreateStory(w http.ResponseWriter, r *http.Request) {
@@ -47,8 +46,5 @@ func handleListStories(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list stories")
 		return
 	}
-	if stories == nil {
-		stories = []models.Story{}
-	}
-	writeJSON(w, http.StatusOK, stories)
+	writeJSON(w, http.StatusOK, coalesceSlice(stories))
 }
