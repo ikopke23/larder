@@ -49,10 +49,18 @@ var migrations = []migrationDef{
 	{6, "add_ingredient_position_and_section", addIngredientPositionAndSectionUp, addIngredientPositionAndSectionDown},
 	{
 		version: 7,
-		name: "add_macros_to_recipe", 
-		up: addMacrosUp, 
+		name: "add_macros_to_recipe",
+		up: addMacrosUp,
 		down: addMacrosDown,
 	},
+	{
+		version: 8,
+		name:    "add_story_ownership_and_placeholder",
+		up:      addStoryOwnershipUp,
+		down:    addStoryOwnershipDown,
+	},
+	{9, "drop_family_name_unique", dropFamilyNameUniqueUp, dropFamilyNameUniqueDown},
+	{10, "add_membership_role", addMembershipRoleUp, addMembershipRoleDown},
 }
 
 // Migration 1 — create_initial_schema
@@ -367,6 +375,57 @@ func addMacrosDown() string {
 	ALTER TABLE recipe DROP COLUMN IF NOT EXISTS fats 		SMALLINT default 0;
 	ALTER TABLE recipe DROP COLUMN IF NOT EXISTS calories 	SMALLINT default 0;
 	`
+}
+
+// Migration 8 — add_story_ownership_and_placeholder
+
+func addStoryOwnershipUp() string {
+	return `
+ALTER TABLE story ADD COLUMN IF NOT EXISTS author_uid    UUID REFERENCES users(uid) ON DELETE SET NULL;
+ALTER TABLE story ADD COLUMN IF NOT EXISTS updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE story ADD COLUMN IF NOT EXISTS is_placeholder BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE story ADD CONSTRAINT story_name_unique UNIQUE (name);
+`
+}
+
+func addStoryOwnershipDown() string {
+	return `
+ALTER TABLE story DROP CONSTRAINT IF EXISTS story_name_unique;
+ALTER TABLE story DROP COLUMN IF EXISTS is_placeholder;
+ALTER TABLE story DROP COLUMN IF EXISTS updated_at;
+ALTER TABLE story DROP COLUMN IF EXISTS author_uid;
+`
+}
+
+// Migration 9 — drop_family_name_unique
+
+func dropFamilyNameUniqueUp() string {
+	return `ALTER TABLE family DROP CONSTRAINT IF EXISTS family_name_unique;`
+}
+func dropFamilyNameUniqueDown() string {
+	return `ALTER TABLE family ADD CONSTRAINT family_name_unique UNIQUE (name);`
+}
+
+// Migration 10 — add_membership_role
+
+func addMembershipRoleUp() string {
+	return `
+ALTER TABLE user_in_family
+    ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'member'
+        CHECK (role IN ('admin', 'member'));
+
+UPDATE user_in_family uif
+SET role = 'admin'
+FROM (
+    SELECT DISTINCT ON (fid) uid, fid
+    FROM user_in_family
+    ORDER BY fid, joined_at ASC, uid ASC
+) earliest
+WHERE uif.uid = earliest.uid AND uif.fid = earliest.fid;
+`
+}
+func addMembershipRoleDown() string {
+	return `ALTER TABLE user_in_family DROP COLUMN IF EXISTS role;`
 }
 
 // RunMigrations opens a database connection and applies all pending migrations.

@@ -26,7 +26,7 @@ func newPool(t *testing.T) *pgxpool.Pool {
 func TestCreateStory(t *testing.T) {
 	pool := newPool(t)
 
-	s, err := CreateStory(pool, "TestAuthor", "Test Story Title", "Once upon a time.")
+	s, err := CreateStory(pool, "test-uid-1", "TestAuthor", "Test Story Title", "Once upon a time.")
 	if err != nil {
 		t.Fatalf("CreateStory: %v", err)
 	}
@@ -54,7 +54,7 @@ func TestCreateStory(t *testing.T) {
 func TestGetStory(t *testing.T) {
 	pool := newPool(t)
 
-	created, err := CreateStory(pool, "TestAuthor", "Getable Story", "Body text.")
+	created, err := CreateStory(pool, "test-uid-1", "TestAuthor", "Getable Story", "Body text.")
 	if err != nil {
 		t.Fatalf("setup CreateStory: %v", err)
 	}
@@ -86,7 +86,7 @@ func TestGetStory_NotFound(t *testing.T) {
 func TestListStories(t *testing.T) {
 	pool := newPool(t)
 
-	s, err := CreateStory(pool, "Lister", "Listable Story", "Content.")
+	s, err := CreateStory(pool, "test-uid-1", "Lister", "Listable Story", "Content.")
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}

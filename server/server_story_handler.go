@@ -10,19 +10,16 @@ import (
 
 func handleCreateStory(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Name       string `json:"name"`
-		Body       string `json:"body"`
-		AuthorName string `json:"author_name"`
+		Name string `json:"name"`
+		Body string `json:"body"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	authorName := body.AuthorName
-	if authorName == "" {
-		authorName = getUsername(r)
-	}
-	s, err := dbstory.CreateStory(conn, authorName, body.Name, body.Body)
+	authorName := getUsername(r)
+	authorUID := getUID(r)
+	s, err := dbstory.CreateStory(conn, authorUID, authorName, body.Name, body.Body)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create story")
 		return
@@ -42,6 +39,78 @@ func handleGetStory(w http.ResponseWriter, r *http.Request) {
 
 func handleListStories(w http.ResponseWriter, r *http.Request) {
 	stories, err := dbstory.ListStories(conn)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list stories")
+		return
+	}
+	writeJSON(w, http.StatusOK, coalesceSlice(stories))
+}
+
+func handleUpdateStory(w http.ResponseWriter, r *http.Request) {
+	sid := chi.URLParam(r, "sid")
+	var body struct {
+		Name string `json:"name"`
+		Body string `json:"body"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	existing, err := dbstory.GetStory(conn, sid)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "story not found")
+		return
+	}
+	if existing.AuthorUID != nil && !requireOwner(w, *existing.AuthorUID, getUID(r)) {
+		return
+	}
+	authorName := getUsername(r)
+	s, err := dbstory.UpdateStory(conn, sid, body.Name, body.Body, authorName)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update story")
+		return
+	}
+	writeJSON(w, http.StatusOK, s)
+}
+
+func handleDeleteStory(w http.ResponseWriter, r *http.Request) {
+	sid := chi.URLParam(r, "sid")
+	existing, err := dbstory.GetStory(conn, sid)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "story not found")
+		return
+	}
+	if existing.AuthorUID == nil {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	if !requireOwner(w, *existing.AuthorUID, getUID(r)) {
+		return
+	}
+	if err := dbstory.DeleteStoryWithOrphan(conn, sid, placeholderStorySID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete story")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func handleGetRandomStory(w http.ResponseWriter, r *http.Request) {
+	exclude := r.URL.Query().Get("exclude")
+	s, err := dbstory.GetRandomStory(conn, exclude)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to get random story")
+		return
+	}
+	if s == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeJSON(w, http.StatusOK, s)
+}
+
+func handleListUserStories(w http.ResponseWriter, r *http.Request) {
+	uid := chi.URLParam(r, "uid")
+	stories, err := dbstory.ListStoriesByUser(conn, uid)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list stories")
 		return

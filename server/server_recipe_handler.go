@@ -33,8 +33,9 @@ type recipeBody struct {
 func handleListRecipes(w http.ResponseWriter, r *http.Request) {
 	name := r.URL.Query().Get("name")
 	ing := r.URL.Query().Get("ingredient")
+	family := r.URL.Query().Get("family")
 	uid := tryGetUID(r)
-	recipes, err := dbrecipe.ListRecipes(conn, name, ing, uid)
+	recipes, err := dbrecipe.ListRecipes(conn, name, ing, family, uid)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list recipes")
 		return

@@ -22,6 +22,8 @@ const (
         SELECT uid, username, email, created_at FROM users WHERE uid = $1`
 
 	sqlGetUsernameByUID = `SELECT username FROM users WHERE uid = $1`
+
+	sqlUpdateUsername = `UPDATE users SET username = $2 WHERE uid = $1 RETURNING uid, username, created_at`
 )
 
 func CreateUser(conn *pgxpool.Pool, username, email, passwordHash, passwordSalt string) (*models.User, error) {
@@ -62,6 +64,16 @@ func GetUserByUID(conn *pgxpool.Pool, uid string) (*models.User, error) {
 	).Scan(&user.UID, &user.Username, &user.Email, &user.CreatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("get user by uid: %w", err)
+	}
+	return user, nil
+}
+
+func UpdateUsername(conn *pgxpool.Pool, uid, username string) (*models.User, error) {
+	user := &models.User{}
+	err := conn.QueryRow(context.Background(), sqlUpdateUsername, uid, username).
+		Scan(&user.UID, &user.Username, &user.CreatedAt)
+	if err != nil {
+		return nil, fmt.Errorf("update username: %w", err)
 	}
 	return user, nil
 }

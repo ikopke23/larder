@@ -51,11 +51,14 @@ CREATE TABLE IF NOT EXISTS equipment (
 );
 
 CREATE TABLE IF NOT EXISTS story (
-	sid         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-	author_name TEXT NOT NULL,
-	name        TEXT NOT NULL,
-	body        TEXT NOT NULL,
-	created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+	sid            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+	author_name    TEXT NOT NULL,
+	author_uid     UUID REFERENCES users(uid) ON DELETE SET NULL,
+	name           TEXT NOT NULL UNIQUE,
+	body           TEXT NOT NULL,
+	is_placeholder BOOLEAN NOT NULL DEFAULT FALSE,
+	created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+	updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS recipe (

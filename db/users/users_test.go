@@ -107,3 +107,46 @@ func TestGetUserByUID(t *testing.T) {
 		t.Errorf("Email: got %q, want %q", got.Email, email)
 	}
 }
+
+func TestUpdateUsername(t *testing.T) {
+	pool := newPool(t)
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	username := "testuser_" + suffix
+	email := "test_" + suffix + "@example.com"
+
+	created, err := CreateUser(pool, username, email, "hash", "salt")
+	if err != nil {
+		t.Fatalf("setup CreateUser: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM users WHERE uid = $1", created.UID)
+	})
+
+	newUsername := "updated_" + suffix
+	updated, err := UpdateUsername(pool, created.UID, newUsername)
+	if err != nil {
+		t.Fatalf("UpdateUsername: %v", err)
+	}
+	if updated.Username != newUsername {
+		t.Errorf("Username: got %q, want %q", updated.Username, newUsername)
+	}
+	if updated.UID != created.UID {
+		t.Errorf("UID mismatch: got %q, want %q", updated.UID, created.UID)
+	}
+
+	// Verify conflict returns 23505-wrapped error
+	suffix2 := fmt.Sprintf("%d", time.Now().UnixNano())
+	other, err := CreateUser(pool, "other_"+suffix2, "other_"+suffix2+"@example.com", "hash", "salt")
+	if err != nil {
+		t.Fatalf("setup second user: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM users WHERE uid = $1", other.UID)
+	})
+
+	// Try to set other user's username to the same as the first (now newUsername)
+	_, err = UpdateUsername(pool, other.UID, newUsername)
+	if err == nil {
+		t.Fatal("expected error on duplicate username, got nil")
+	}
+}

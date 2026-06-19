@@ -28,9 +28,11 @@ const (
 
 var conn *pgxpool.Pool
 var jwtSecret string
+var placeholderStorySID string
 
-func Start(dbConn *pgxpool.Pool, port string) error {
+func Start(dbConn *pgxpool.Pool, port string, placeholderSID string) error {
 	conn = dbConn
+	placeholderStorySID = placeholderSID
 	jwtSecret = os.Getenv("JWT_SECRET")
 	if jwtSecret == "" {
 		jwtSecret = "dev-secret"
@@ -60,14 +62,29 @@ func Start(dbConn *pgxpool.Pool, port string) error {
 
 	// Stories
 	r.Post("/stories", jwtMiddleware(handleCreateStory))
-	r.Get("/stories", jwtMiddleware(handleListStories))
+	r.Get("/stories", handleListStories)
+	r.Get("/stories/random", handleGetRandomStory)
 	r.Get("/stories/{sid}", handleGetStory)
+	r.Put("/stories/{sid}", jwtMiddleware(handleUpdateStory))
+	r.Delete("/stories/{sid}", jwtMiddleware(handleDeleteStory))
+
+	// Me routes
+	r.Get("/me", jwtMiddleware(handleGetMe))
+	r.Patch("/me", jwtMiddleware(handlePatchMe))
+	r.Get("/me/stats", jwtMiddleware(handleGetMeStats))
+	r.Get("/me/recipes", jwtMiddleware(handleGetMeRecipes))
+	r.Get("/me/stories", jwtMiddleware(handleGetMeStories))
+	r.Get("/me/families", jwtMiddleware(handleGetMeFamilies))
 
 	// Families
 	r.Get("/families", jwtMiddleware(handleListFamilies))
 	r.Post("/families", jwtMiddleware(handleCreateFamily))
+	r.Get("/families/{fid}/members", jwtMiddleware(handleGetFamilyMembers))
 	r.Post("/families/{fid}/members", jwtMiddleware(handleAddMember))
 	r.Delete("/families/{fid}/members/{uid}", jwtMiddleware(handleRemoveMember))
+	r.Patch("/families/{fid}/members/{uid}", jwtMiddleware(handlePatchFamilyMember))
+	r.Patch("/families/{fid}", jwtMiddleware(handlePatchFamily))
+	r.Delete("/families/{fid}", jwtMiddleware(handleDeleteFamily))
 
 	// Photos
 	r.Get("/recipes/{rid}/photos", handleListPhotos)
@@ -90,6 +107,7 @@ func Start(dbConn *pgxpool.Pool, port string) error {
 	// User stats + comments
 	r.Get("/users/{uid}/comments", handleGetUserComments)
 	r.Get("/users/{uid}/stats", handleGetUserStats)
+	r.Get("/users/{uid}/stories", handleListUserStories)
 
 	slog.Info("server started", "port", port)
 	return http.ListenAndServe(":"+port, r)

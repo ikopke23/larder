@@ -7,6 +7,7 @@ import (
 
 	"github.com/ikopke23/larder/db"
 	dbfamily "github.com/ikopke23/larder/db/family"
+	dbstory "github.com/ikopke23/larder/db/story"
 	"github.com/ikopke23/larder/server"
 	"github.com/spf13/cobra"
 )
@@ -47,11 +48,16 @@ var rootCmd = &cobra.Command{
 			return fmt.Errorf("seed public family failed: %w", err)
 		}
 
+		placeholder, err := dbstory.GetOrCreatePlaceholderStory(conn)
+		if err != nil {
+			return fmt.Errorf("seed placeholder story failed: %w", err)
+		}
+
 		port := os.Getenv("PORT")
 		if port == "" {
 			port = "8080"
 		}
 
-		return server.Start(conn, port)
+		return server.Start(conn, port, placeholder.SID)
 	},
 }

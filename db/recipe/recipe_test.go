@@ -117,7 +117,7 @@ func TestListRecipes(t *testing.T) {
 	})
 
 	// No filters
-	list, err := ListRecipes(pool, "", "", uid)
+	list, err := ListRecipes(pool, "", "", "", uid)
 	if err != nil {
 		t.Fatalf("ListRecipes: %v", err)
 	}
@@ -133,7 +133,7 @@ func TestListRecipes(t *testing.T) {
 	}
 
 	// Name filter — should find it
-	filtered, err := ListRecipes(pool, "Listable", "", uid)
+	filtered, err := ListRecipes(pool, "Listable", "", "", uid)
 	if err != nil {
 		t.Fatalf("ListRecipes (name filter): %v", err)
 	}
@@ -149,7 +149,7 @@ func TestListRecipes(t *testing.T) {
 	}
 
 	// Name filter — should not find it
-	none, err := ListRecipes(pool, "zzz_no_match_zzz", "", uid)
+	none, err := ListRecipes(pool, "zzz_no_match_zzz", "", "", uid)
 	if err != nil {
 		t.Fatalf("ListRecipes (no-match filter): %v", err)
 	}
@@ -458,6 +458,143 @@ func TestListRecipesIsPublicField(t *testing.T) {
 	}
 }
 
+func TestListRecipesByUser(t *testing.T) {
+	pool := newPool(t)
+	uid := createTestUser(t, pool)
+
+	r1, err := CreateRecipe(pool, uid, "Recipe Alpha", singleSection(), 0, 0, 1, 0, 0, 0, 0)
+	if err != nil {
+		t.Fatalf("setup r1: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM recipe WHERE rid = $1", r1.RID)
+	})
+
+	r2, err := CreateRecipe(pool, uid, "Recipe Beta", singleSection(), 0, 0, 1, 0, 0, 0, 0)
+	if err != nil {
+		t.Fatalf("setup r2: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM recipe WHERE rid = $1", r2.RID)
+	})
+
+	// Mark r1 as cooked 5 times via recipe_user
+	pool.Exec(context.Background(),
+		`INSERT INTO recipe_user (rid, uid, times_cooked) VALUES ($1, $2, 5)
+         ON CONFLICT (rid, uid) DO UPDATE SET times_cooked = 5`,
+		r1.RID, uid)
+
+	// sort by created_at (default) — both should appear
+	recipes, err := ListRecipesByUser(pool, uid, 50, "created_at")
+	if err != nil {
+		t.Fatalf("ListRecipesByUser created_at: %v", err)
+	}
+	foundR1, foundR2 := false, false
+	for _, rec := range recipes {
+		if rec.RID == r1.RID {
+			foundR1 = true
+		}
+		if rec.RID == r2.RID {
+			foundR2 = true
+		}
+	}
+	if !foundR1 || !foundR2 {
+		t.Errorf("expected both recipes, foundR1=%v foundR2=%v", foundR1, foundR2)
+	}
+
+	// sort by times_cooked — r1 should be first (5 times cooked)
+	byCooked, err := ListRecipesByUser(pool, uid, 50, "times_cooked")
+	if err != nil {
+		t.Fatalf("ListRecipesByUser times_cooked: %v", err)
+	}
+	found := false
+	for _, rec := range byCooked {
+		if rec.RID == r1.RID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Error("r1 not found in times_cooked sorted list")
+	}
+	// r1 should appear before r2 in times_cooked sort
+	idx1, idx2 := -1, -1
+	for i, rec := range byCooked {
+		if rec.RID == r1.RID {
+			idx1 = i
+		}
+		if rec.RID == r2.RID {
+			idx2 = i
+		}
+	}
+	if idx1 >= 0 && idx2 >= 0 && idx1 > idx2 {
+		t.Errorf("expected r1 (5x cooked) before r2 (0x cooked), got idx1=%d idx2=%d", idx1, idx2)
+	}
+}
+
+func TestListRecipesWithFamilyFilter(t *testing.T) {
+	pool := newPool(t)
+	uid := createTestUser(t, pool)
+
+	// Create a family
+	var fid string
+	err := pool.QueryRow(context.Background(),
+		`INSERT INTO family (name) VALUES ($1) RETURNING fid`,
+		fmt.Sprintf("TestFamFilter_%d", time.Now().UnixNano()),
+	).Scan(&fid)
+	if err != nil {
+		t.Fatalf("setup family: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM family WHERE fid = $1", fid)
+	})
+
+	// Add user to family
+	pool.Exec(context.Background(),
+		`INSERT INTO user_in_family (uid, fid) VALUES ($1, $2)`, uid, fid)
+
+	// Recipe in family
+	inFamily, err := CreateRecipe(pool, uid, "Family Recipe", singleSection(), 0, 0, 1, 0, 0, 0, 0)
+	if err != nil {
+		t.Fatalf("setup inFamily recipe: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM recipe WHERE rid = $1", inFamily.RID)
+	})
+	pool.Exec(context.Background(),
+		`INSERT INTO recipe_family (rid, fid) VALUES ($1, $2)`, inFamily.RID, fid)
+
+	// Recipe NOT in family
+	notInFamily, err := CreateRecipe(pool, uid, "Non-Family Recipe", singleSection(), 0, 0, 1, 0, 0, 0, 0)
+	if err != nil {
+		t.Fatalf("setup notInFamily recipe: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM recipe WHERE rid = $1", notInFamily.RID)
+	})
+
+	filtered, err := ListRecipes(pool, "", "", fid, uid)
+	if err != nil {
+		t.Fatalf("ListRecipes with family filter: %v", err)
+	}
+
+	foundIn, foundOut := false, false
+	for _, rec := range filtered {
+		if rec.RID == inFamily.RID {
+			foundIn = true
+		}
+		if rec.RID == notInFamily.RID {
+			foundOut = true
+		}
+	}
+	if !foundIn {
+		t.Error("expected family recipe to appear in filtered list")
+	}
+	if foundOut {
+		t.Error("non-family recipe should not appear in family-filtered list")
+	}
+}
+
 func TestListRecipesAuthorSeesPrivate(t *testing.T) {
 	pool := newPool(t)
 	uid := createTestUser(t, pool)
@@ -471,7 +608,7 @@ func TestListRecipesAuthorSeesPrivate(t *testing.T) {
 	})
 
 	// Author can see it
-	list, err := ListRecipes(pool, "", "", uid)
+	list, err := ListRecipes(pool, "", "", "", uid)
 	if err != nil {
 		t.Fatalf("ListRecipes (author): %v", err)
 	}
@@ -487,7 +624,7 @@ func TestListRecipesAuthorSeesPrivate(t *testing.T) {
 	}
 
 	// Anonymous cannot see it
-	anonList, err := ListRecipes(pool, "", "", "")
+	anonList, err := ListRecipes(pool, "", "", "", "")
 	if err != nil {
 		t.Fatalf("ListRecipes (anon): %v", err)
 	}

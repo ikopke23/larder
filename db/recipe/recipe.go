@@ -172,7 +172,7 @@ func GetRecipe(conn *pgxpool.Pool, rid string) (*models.Recipe, error) {
 	return r, nil
 }
 
-func ListRecipes(conn *pgxpool.Pool, nameFilter, ingredientFilter, userUID string) ([]models.Recipe, error) {
+func ListRecipes(conn *pgxpool.Pool, nameFilter, ingredientFilter, familyFilter, userUID string) ([]models.Recipe, error) {
 	query := sqlListRecipesBase
 	args := []any{}
 	argN := 1
@@ -208,6 +208,14 @@ func ListRecipes(conn *pgxpool.Pool, nameFilter, ingredientFilter, userUID strin
 		argN++
 	}
 
+	if familyFilter != "" {
+		query += fmt.Sprintf(` AND EXISTS(
+            SELECT 1 FROM recipe_family rf2
+            WHERE rf2.rid = r.rid AND rf2.fid = $%d)`, argN)
+		args = append(args, familyFilter)
+		argN++
+	}
+
 	query += sqlListRecipesOrder
 
 	rows, err := conn.Query(context.Background(), query, args...)
@@ -226,6 +234,52 @@ func ListRecipes(conn *pgxpool.Pool, nameFilter, ingredientFilter, userUID strin
 			return nil, err
 		}
 		recipes = append(recipes, r)
+	}
+	return recipes, nil
+}
+
+const sqlListRecipesByUser = `
+SELECT r.rid, r.author_uid, u.username AS author_username,
+    r.name, r.prep_time, r.cook_time, r.servings, r.story_id,
+    r.disable_story, r.created_at, r.calories, r.carbs, r.proteins, r.fats,
+    COALESCE(ru.times_cooked, 0) AS times_cooked,
+    EXISTS(SELECT 1 FROM recipe_family rf JOIN family f ON rf.fid = f.fid
+           WHERE rf.rid = r.rid AND f.name = 'Public') AS is_public
+FROM recipe r
+JOIN users u ON r.author_uid = u.uid
+LEFT JOIN recipe_user ru ON r.rid = ru.rid AND ru.uid = $1
+WHERE r.author_uid = $1
+ORDER BY
+    CASE WHEN $3 = 'times_cooked' THEN COALESCE(ru.times_cooked, 0) END DESC NULLS LAST,
+    CASE WHEN $3 != 'times_cooked' THEN r.created_at END DESC NULLS LAST
+LIMIT $2`
+
+func ListRecipesByUser(conn *pgxpool.Pool, uid string, limit int, sort string) ([]models.Recipe, error) {
+	rows, err := conn.Query(context.Background(), sqlListRecipesByUser, uid, limit, sort)
+	if err != nil {
+		return nil, fmt.Errorf("list recipes by user: %w", err)
+	}
+	defer rows.Close()
+
+	var recipes []models.Recipe
+	for rows.Next() {
+		var r models.Recipe
+		var timesCoooked int
+		if err := rows.Scan(
+			&r.RID, &r.AuthorUID, &r.AuthorUsername,
+			&r.Name, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID,
+			&r.DisableStory, &r.CreatedAt, &r.Calories, &r.Carbs, &r.Proteins, &r.Fats,
+			&timesCoooked, &r.IsPublic,
+		); err != nil {
+			return nil, fmt.Errorf("list recipes by user: scan: %w", err)
+		}
+		r.Ingredients = []models.RecipeIngredient{}
+		r.Equipment = []models.RecipeEquipment{}
+		r.Sections = []models.RecipeSection{}
+		recipes = append(recipes, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list recipes by user: iterate: %w", err)
 	}
 	return recipes, nil
 }
