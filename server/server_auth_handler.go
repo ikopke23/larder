@@ -1,10 +1,14 @@
 package server
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	dbfamily "github.com/ikopke23/larder/db/family"
 	dbusers "github.com/ikopke23/larder/db/users"
@@ -99,4 +103,94 @@ func handleMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, models.UserPublic{UID: user.UID, Username: user.Username})
+}
+
+func handleForgotPassword(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Identifier string `json:"identifier"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	user, err := dbusers.GetUserByEmail(conn, body.Identifier)
+	if err != nil {
+		user, err = dbusers.GetUserByUsername(conn, body.Identifier)
+	}
+
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]string{
+			"message": "if an account matches, a reset link has been sent",
+		})
+		return
+	}
+
+	count, err := dbusers.CountActiveResetTokens(conn, user.Email)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to check rate limit")
+		return
+	}
+	if count >= 3 {
+		writeError(w, http.StatusTooManyRequests, "too many reset requests, try again later")
+		return
+	}
+
+	tokenBytes := make([]byte, 32)
+	if _, err := rand.Read(tokenBytes); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to generate token")
+		return
+	}
+	token := hex.EncodeToString(tokenBytes)
+
+	expiresAt := time.Now().Add(time.Hour)
+	if err := dbusers.CreateResetToken(conn, user.UID, token, expiresAt); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create reset token")
+		return
+	}
+
+	resetURL := fmt.Sprintf("%s/reset-password?token=%s", frontendBaseURL, token)
+	if err := sendPasswordResetEmail(user.Email, resetURL); err != nil {
+		slog.Error("failed to send password reset email", "err", err)
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{
+		"message": "if an account matches, a reset link has been sent",
+	})
+}
+
+func handleResetPassword(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Token    string `json:"token"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	if len(body.Password) < 8 {
+		writeError(w, http.StatusBadRequest, "password must be at least 8 characters")
+		return
+	}
+
+	t, err := dbusers.GetResetToken(conn, body.Token)
+	if err != nil || t.Used || time.Now().After(t.ExpiresAt) {
+		writeError(w, http.StatusBadRequest, "invalid or expired token")
+		return
+	}
+
+	salt, err := generateSalt()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to generate salt")
+		return
+	}
+	hash := hashPassword(body.Password, salt)
+
+	if err := dbusers.ConsumeResetToken(conn, body.Token, t.UID, hash, salt); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to reset password")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{"message": "password updated"})
 }

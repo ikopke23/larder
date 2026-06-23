@@ -61,6 +61,7 @@ var migrations = []migrationDef{
 	},
 	{9, "drop_family_name_unique", dropFamilyNameUniqueUp, dropFamilyNameUniqueDown},
 	{10, "add_membership_role", addMembershipRoleUp, addMembershipRoleDown},
+	{11, "add_password_reset_tokens", addPasswordResetTokensUp, addPasswordResetTokensDown},
 }
 
 // Migration 1 — create_initial_schema
@@ -426,6 +427,28 @@ WHERE uif.uid = earliest.uid AND uif.fid = earliest.fid;
 }
 func addMembershipRoleDown() string {
 	return `ALTER TABLE user_in_family DROP COLUMN IF EXISTS role;`
+}
+
+// Migration 11 — add_password_reset_tokens
+
+func addPasswordResetTokensUp() string {
+	return `
+CREATE TABLE IF NOT EXISTS password_reset_token (
+    token      TEXT        PRIMARY KEY,
+    uid        UUID        NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+    expires_at TIMESTAMPTZ NOT NULL,
+    used       BOOLEAN     NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_prt_uid_active
+    ON password_reset_token (uid, created_at)
+    WHERE used = FALSE AND expires_at > NOW();
+`
+}
+
+func addPasswordResetTokensDown() string {
+	return `DROP TABLE IF EXISTS password_reset_token;`
 }
 
 // RunMigrations opens a database connection and applies all pending migrations.

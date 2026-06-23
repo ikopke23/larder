@@ -29,6 +29,8 @@ const (
 var conn *pgxpool.Pool
 var jwtSecret string
 var placeholderStorySID string
+var resendAPIKey string
+var frontendBaseURL string
 
 func Start(dbConn *pgxpool.Pool, port string, placeholderSID string) error {
 	conn = dbConn
@@ -36,6 +38,14 @@ func Start(dbConn *pgxpool.Pool, port string, placeholderSID string) error {
 	jwtSecret = os.Getenv("JWT_SECRET")
 	if jwtSecret == "" {
 		jwtSecret = "dev-secret"
+	}
+	resendAPIKey = os.Getenv("RESEND_API_KEY")
+	if resendAPIKey == "" {
+		return fmt.Errorf("RESEND_API_KEY environment variable is required")
+	}
+	frontendBaseURL = os.Getenv("FRONTEND_BASE_URL")
+	if frontendBaseURL == "" {
+		return fmt.Errorf("FRONTEND_BASE_URL environment variable is required")
 	}
 	r := chi.NewRouter()
 
@@ -47,6 +57,8 @@ func Start(dbConn *pgxpool.Pool, port string, placeholderSID string) error {
 	r.Post("/auth/register", handleRegister)
 	r.Post("/auth/login", handleLogin)
 	r.Get("/auth/me", jwtMiddleware(handleMe))
+	r.Post("/auth/forgot-password", handleForgotPassword)
+	r.Post("/auth/reset-password", handleResetPassword)
 
 	// Recipe routes
 	r.Get("/recipes", handleListRecipes)

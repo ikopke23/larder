@@ -8,6 +8,7 @@ import (
 	"github.com/ikopke23/larder/db"
 	dbfamily "github.com/ikopke23/larder/db/family"
 	dbstory "github.com/ikopke23/larder/db/story"
+	dbusers "github.com/ikopke23/larder/db/users"
 	"github.com/ikopke23/larder/server"
 	"github.com/spf13/cobra"
 )
@@ -51,6 +52,10 @@ var rootCmd = &cobra.Command{
 		placeholder, err := dbstory.GetOrCreatePlaceholderStory(conn)
 		if err != nil {
 			return fmt.Errorf("seed placeholder story failed: %w", err)
+		}
+
+		if err := dbusers.DeleteExpiredResetTokens(conn); err != nil {
+			slog.Warn("cleanup expired reset tokens", "err", err)
 		}
 
 		port := os.Getenv("PORT")

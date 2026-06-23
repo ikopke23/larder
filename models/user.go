@@ -15,3 +15,11 @@ type UserPublic struct {
 	UID      string `json:"uid"`
 	Username string `json:"username"`
 }
+
+type ResetToken struct {
+	Token     string    `json:"token"`
+	UID       string    `json:"uid"`
+	ExpiresAt time.Time `json:"expires_at"`
+	Used      bool      `json:"used"`
+	CreatedAt time.Time `json:"created_at"`
+}
