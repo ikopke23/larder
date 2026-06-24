@@ -371,10 +371,10 @@ func addMacrosUp() string {
 }
 func addMacrosDown() string {
 	return `
-	ALTER TABLE recipe DROP COLUMN IF NOT EXISTS carbs 		SMALLINT default 0;
-	ALTER TABLE recipe DROP COLUMN IF NOT EXISTS proteins 	SMALLINT default 0;
-	ALTER TABLE recipe DROP COLUMN IF NOT EXISTS fats 		SMALLINT default 0;
-	ALTER TABLE recipe DROP COLUMN IF NOT EXISTS calories 	SMALLINT default 0;
+	ALTER TABLE recipe DROP COLUMN IF EXISTS carbs;
+	ALTER TABLE recipe DROP COLUMN IF EXISTS proteins;
+	ALTER TABLE recipe DROP COLUMN IF EXISTS fats;
+	ALTER TABLE recipe DROP COLUMN IF EXISTS calories;
 	`
 }
 
@@ -443,7 +443,7 @@ CREATE TABLE IF NOT EXISTS password_reset_token (
 
 CREATE INDEX IF NOT EXISTS idx_prt_uid_active
     ON password_reset_token (uid, created_at)
-    WHERE used = FALSE AND expires_at > NOW();
+    WHERE used = FALSE;
 `
 }
 
