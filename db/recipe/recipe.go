@@ -43,8 +43,9 @@ const (
 	sqlListRecipesOrder = ` ORDER BY r.created_at DESC`
 
 	sqlUpdateRecipe = `
-        UPDATE recipe SET name=$1, prep_time=$2, cook_time=$3, servings=$4
-        WHERE rid=$5
+        UPDATE recipe SET name=$1, prep_time=$2, cook_time=$3, servings=$4,
+            calories=$5, carbs=$6, proteins=$7, fats=$8
+        WHERE rid=$9
         RETURNING rid, author_uid, name, prep_time, cook_time, servings, story_id, disable_story, created_at`
 
 	sqlDeleteRecipe = `DELETE FROM recipe WHERE rid = $1`
@@ -284,10 +285,10 @@ func ListRecipesByUser(conn *pgxpool.Pool, uid string, limit int, sort string) (
 	return recipes, nil
 }
 
-func UpdateRecipe(conn *pgxpool.Pool, rid, name string, sections []models.RecipeSection, prepTime, cookTime, servings int) (*models.Recipe, error) {
+func UpdateRecipe(conn *pgxpool.Pool, rid, name string, sections []models.RecipeSection, prepTime, cookTime, servings, calories, carbs, proteins, fats int) (*models.Recipe, error) {
 	r := &models.Recipe{}
 	err := conn.QueryRow(context.Background(), sqlUpdateRecipe,
-		name, prepTime, cookTime, servings, rid,
+		name, prepTime, cookTime, servings, calories, carbs, proteins, fats, rid,
 	).Scan(&r.RID, &r.AuthorUID, &r.Name, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("update recipe: %w", err)

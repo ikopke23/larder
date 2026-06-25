@@ -172,7 +172,7 @@ func TestUpdateRecipe(t *testing.T) {
 		pool.Exec(context.Background(), "DELETE FROM recipe WHERE rid = $1", r.RID)
 	})
 
-	updated, err := UpdateRecipe(pool, r.RID, "New Name", singleSection("step1"), 10, 30, 6)
+	updated, err := UpdateRecipe(pool, r.RID, "New Name", singleSection("step1"), 10, 30, 6, 500, 50, 30, 20)
 	if err != nil {
 		t.Fatalf("UpdateRecipe: %v", err)
 	}

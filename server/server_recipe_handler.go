@@ -131,7 +131,7 @@ func handleUpdateRecipe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	recipe, err := dbrecipe.UpdateRecipe(conn, rid, body.Name, body.Sections, body.PrepTime, body.CookTime, body.Servings)
+	recipe, err := dbrecipe.UpdateRecipe(conn, rid, body.Name, body.Sections, body.PrepTime, body.CookTime, body.Servings, body.Calories, body.Carbs, body.Proteins, body.Fats)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update recipe")
 		return
