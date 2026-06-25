@@ -3,6 +3,7 @@ package users
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/ikopke23/larder/models"
@@ -17,7 +18,7 @@ const (
 
 	sqlGetUserByUsername = `
         SELECT uid, username, email, password_hash, password_salt, created_at
-        FROM users WHERE username = $1`
+        FROM users WHERE LOWER(username) = LOWER($1)`
 
 	sqlGetUserByUID = `
         SELECT uid, username, email, created_at FROM users WHERE uid = $1`
@@ -63,7 +64,7 @@ const (
 func CreateUser(conn *pgxpool.Pool, username, email, passwordHash, passwordSalt string) (*models.User, error) {
 	user := &models.User{}
 	err := conn.QueryRow(context.Background(), sqlCreateUser,
-		username, email, passwordHash, passwordSalt,
+		strings.ToLower(username), email, passwordHash, passwordSalt,
 	).Scan(&user.UID, &user.Username, &user.Email, &user.CreatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("create user: %w", err)
@@ -104,7 +105,7 @@ func GetUserByUID(conn *pgxpool.Pool, uid string) (*models.User, error) {
 
 func UpdateUsername(conn *pgxpool.Pool, uid, username string) (*models.User, error) {
 	user := &models.User{}
-	err := conn.QueryRow(context.Background(), sqlUpdateUsername, uid, username).
+	err := conn.QueryRow(context.Background(), sqlUpdateUsername, uid, strings.ToLower(username)).
 		Scan(&user.UID, &user.Username, &user.CreatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("update username: %w", err)

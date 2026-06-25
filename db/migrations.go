@@ -62,6 +62,7 @@ var migrations = []migrationDef{
 	{9, "drop_family_name_unique", dropFamilyNameUniqueUp, dropFamilyNameUniqueDown},
 	{10, "add_membership_role", addMembershipRoleUp, addMembershipRoleDown},
 	{11, "add_password_reset_tokens", addPasswordResetTokensUp, addPasswordResetTokensDown},
+	{12, "lowercase_names", lowercaseNamesUp, lowercaseNamesDown},
 }
 
 // Migration 1 — create_initial_schema
@@ -449,6 +450,36 @@ CREATE INDEX IF NOT EXISTS idx_prt_uid_active
 
 func addPasswordResetTokensDown() string {
 	return `DROP TABLE IF EXISTS password_reset_token;`
+}
+
+// Migration 12 — lowercase_names
+// Normalises stored usernames, family names, ingredient names, and equipment
+// names to lowercase, then replaces the case-sensitive UNIQUE constraint on
+// users.username with a case-insensitive functional index.
+// The Public family is deliberately excluded — it is a reserved name matched
+// by exact case throughout the codebase.
+
+func lowercaseNamesUp() string {
+	return `
+-- Normalise usernames; swap case-sensitive UNIQUE for a functional index.
+UPDATE users SET username = LOWER(username);
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_username_key;
+CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower_key ON users (LOWER(username));
+
+-- Family names — skip the reserved 'Public' family.
+UPDATE family SET name = LOWER(name) WHERE name <> 'Public';
+
+-- Ingredient and equipment legacy rows (new writes are already lowercased in Go).
+UPDATE ingredient SET name = LOWER(name);
+UPDATE equipment  SET name = LOWER(name);
+`
+}
+
+func lowercaseNamesDown() string {
+	return `
+DROP INDEX IF EXISTS users_username_lower_key;
+ALTER TABLE users ADD CONSTRAINT users_username_key UNIQUE (username);
+`
 }
 
 // RunMigrations opens a database connection and applies all pending migrations.

@@ -3,6 +3,7 @@ package family
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/ikopke23/larder/models"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -67,7 +68,7 @@ const (
 func CreateFamily(conn *pgxpool.Pool, name string) (*models.Family, error) {
 	f := &models.Family{}
 	err := conn.QueryRow(context.Background(), sqlCreateFamily,
-		name,
+		strings.ToLower(name),
 	).Scan(&f.FID, &f.Name, &f.CreatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("create family: %w", err)
@@ -202,7 +203,7 @@ func RemoveMemberRecipesFromFamily(conn *pgxpool.Pool, fid, uid string) error {
 
 func RenameFamily(conn *pgxpool.Pool, fid, name string) (*models.Family, error) {
 	f := &models.Family{}
-	err := conn.QueryRow(context.Background(), sqlRenameFamily, fid, name).
+	err := conn.QueryRow(context.Background(), sqlRenameFamily, fid, strings.ToLower(name)).
 		Scan(&f.FID, &f.Name, &f.CreatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("rename family: %w", err)
