@@ -121,6 +121,9 @@ func Start(dbConn *pgxpool.Pool, port string, placeholderSID string) error {
 	r.Get("/users/{uid}/stats", handleGetUserStats)
 	r.Get("/users/{uid}/stories", handleListUserStories)
 
+	// Import
+	r.Post("/import", jwtMiddleware(handleImport))
+
 	slog.Info("server started", "port", port)
 	return http.ListenAndServe(":"+port, r)
 }
