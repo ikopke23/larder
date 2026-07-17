@@ -54,18 +54,18 @@ var equipKeywords = []string{
 }
 
 var (
-	listPrefixRe      = regexp.MustCompile(`^\s*(?:[-•*●]|\d+[.)]\s*)\s*`)
-	quantityLeadRe    = regexp.MustCompile(`^([\d½¼¾⅓⅔⅛⅜⅝⅞]+(?:\s*[/\s]\s*\d+)?)`)
-	numberedStepRe    = regexp.MustCompile(`(?i)^\s*(?:step\s+)?\d+[.)]\s+\S`)
-	sectionHeaderRe   = regexp.MustCompile(`^[^:.!?]{1,70}:\s*$`)
-	ingHeaderRe       = regexp.MustCompile(`(?i)^\s*ingredients?\s*:?\s*$`)
-	dirHeaderRe       = regexp.MustCompile(`(?i)^\s*(?:directions?|instructions?|method|preparation|steps?|how to (?:make|prepare|cook))\s*:?\s*$`)
-	equipHeaderRe     = regexp.MustCompile(`(?i)^\s*(?:equipment|tools?|you(?:'ll)? need)\s*:?\s*$`)
-	metaPrepRe        = regexp.MustCompile(`(?i)prep(?:\s*time)?\s*:?\s*(\d+)\s*(min(?:utes?)?|hr?s?|hours?)`)
-	metaCookRe        = regexp.MustCompile(`(?i)cook(?:ing)?(?:\s*time)?\s*:?\s*(\d+)\s*(min(?:utes?)?|hr?s?|hours?)`)
-	metaTotalRe       = regexp.MustCompile(`(?i)total(?:\s*time)?\s*:?\s*(\d+)\s*(min(?:utes?)?|hr?s?|hours?)`)
-	metaServingsRe    = regexp.MustCompile(`(?i)(?:serves?|makes?|yields?|portions?)\s*:?\s*(\d+)`)
-	parenAltRe        = regexp.MustCompile(`\([^)]{0,30}\)`)
+	listPrefixRe    = regexp.MustCompile(`^\s*(?:[-•*●]|\d+[.)]\s*)\s*`)
+	quantityLeadRe  = regexp.MustCompile(`^([\d½¼¾⅓⅔⅛⅜⅝⅞]+(?:\s*[/\s]\s*\d+)?)`)
+	numberedStepRe  = regexp.MustCompile(`(?i)^\s*(?:step\s+)?\d+[.)]\s+\S`)
+	sectionHeaderRe = regexp.MustCompile(`^[^:.!?]{1,70}:\s*$`)
+	ingHeaderRe     = regexp.MustCompile(`(?i)^\s*ingredients?\s*:?\s*$`)
+	dirHeaderRe     = regexp.MustCompile(`(?i)^\s*(?:directions?|instructions?|method|preparation|steps?|how to (?:make|prepare|cook))\s*:?\s*$`)
+	equipHeaderRe   = regexp.MustCompile(`(?i)^\s*(?:equipment|tools?|you(?:'ll)? need)\s*:?\s*$`)
+	metaPrepRe      = regexp.MustCompile(`(?i)prep(?:\s*time)?\s*:?\s*(\d+)\s*(min(?:utes?)?|hr?s?|hours?)`)
+	metaCookRe      = regexp.MustCompile(`(?i)cook(?:ing)?(?:\s*time)?\s*:?\s*(\d+)\s*(min(?:utes?)?|hr?s?|hours?)`)
+	metaTotalRe     = regexp.MustCompile(`(?i)total(?:\s*time)?\s*:?\s*(\d+)\s*(min(?:utes?)?|hr?s?|hours?)`)
+	metaServingsRe  = regexp.MustCompile(`(?i)(?:serves?|makes?|yields?|portions?)\s*:?\s*(\d+)`)
+	parenAltRe      = regexp.MustCompile(`\([^)]{0,30}\)`)
 )
 
 func init() {
@@ -232,6 +232,27 @@ func parseIngredientLine(rawLine, section string) (ParsedIngredient, bool) {
 		Unit:     unit,
 		Section:  section,
 	}, true
+}
+
+// ParseMeasuredIngredient converts a separate measure + name pair — the shape
+// used by sources like TheMealDB, where "3/4 cup" and "soy sauce" arrive in
+// different fields — into a ParsedIngredient. It reuses the same quantity/unit
+// heuristics as line parsing by re-joining the two halves. When the measure
+// isn't a parseable leading quantity (blank, or free text like "to taste"), it
+// falls back to a name-only ingredient, preserving the raw measure as the unit
+// so nothing is silently dropped. Returns false only when name is empty.
+func ParseMeasuredIngredient(measure, name string) (ParsedIngredient, bool) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ParsedIngredient{}, false
+	}
+	measure = strings.TrimSpace(measure)
+	if measure != "" {
+		if ing, ok := parseIngredientLine(measure+" "+name, ""); ok {
+			return ing, true
+		}
+	}
+	return ParsedIngredient{Name: name, Unit: measure}, true
 }
 
 // looksLikeIngredient returns true if a line looks like an ingredient entry.

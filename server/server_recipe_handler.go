@@ -24,10 +24,10 @@ type recipeBody struct {
 	Equipment   []models.RecipeEquipment  `json:"equipment"`
 	FamilyIDs   []string                  `json:"family_ids"`
 	IsPublic    *bool                     `json:"is_public"`
-	Calories	int						  `json:"calories"`
-	Carbs	    int						  `json:"carbs"`
-	Proteins	int					  	  `json:"proteins"`
-	Fats	    int						  `json:"fats"`
+	Calories    int                       `json:"calories"`
+	Carbs       int                       `json:"carbs"`
+	Proteins    int                       `json:"proteins"`
+	Fats        int                       `json:"fats"`
 }
 
 func handleListRecipes(w http.ResponseWriter, r *http.Request) {

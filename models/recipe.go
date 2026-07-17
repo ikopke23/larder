@@ -38,8 +38,8 @@ type Recipe struct {
 	Equipment      []RecipeEquipment  `json:"equipment"`
 	CreatedAt      time.Time          `json:"created_at"`
 	IsPublic       bool               `json:"is_public"`
-	Calories	   int				  `json:"calories"`
-	Carbs	       int				  `json:"carbs"`
-	Proteins	   int				  `json:"proteins"`
-	Fats	       int				  `json:"fats"`
+	Calories       int                `json:"calories"`
+	Carbs          int                `json:"carbs"`
+	Proteins       int                `json:"proteins"`
+	Fats           int                `json:"fats"`
 }
