@@ -2,10 +2,12 @@ package recipe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/ikopke23/larder/models"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -14,6 +16,14 @@ const (
         INSERT INTO recipe (author_uid, name, prep_time, cook_time, servings, calories, carbs, proteins, fats)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         RETURNING rid, author_uid, name, prep_time, cook_time, servings, story_id, disable_story, created_at`
+
+	sqlCreateImportedRecipe = `
+        INSERT INTO recipe (author_uid, name, prep_time, cook_time, servings, calories, carbs, proteins, fats, source, external_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        RETURNING rid, author_uid, name, prep_time, cook_time, servings, story_id, disable_story, created_at`
+
+	sqlGetRecipeIDBySource = `
+        SELECT rid FROM recipe WHERE source = $1 AND external_id = $2`
 
 	sqlGetRecipe = `
         SELECT rid, author_uid, name, prep_time, cook_time, servings, story_id, disable_story, created_at,
@@ -127,10 +137,43 @@ func CreateRecipe(conn *pgxpool.Pool, authorUID, name string, sections []models.
 	return r, nil
 }
 
+// CreateImportedRecipe is CreateRecipe for recipes pulled from an external
+// catalog: it stamps a (source, external_id) provenance pair so repeated
+// imports can be deduped via GetRecipeIDBySource.
+func CreateImportedRecipe(conn *pgxpool.Pool, authorUID, name string, sections []models.RecipeSection, prepTime, cookTime, servings, calories, carbs, proteins, fats int, source, externalID string) (*models.Recipe, error) {
+	r := &models.Recipe{}
+	err := conn.QueryRow(context.Background(), sqlCreateImportedRecipe,
+		authorUID, name, prepTime, cookTime, servings, calories, carbs, proteins, fats, source, externalID,
+	).Scan(&r.RID, &r.AuthorUID, &r.Name, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt)
+	if err != nil {
+		return nil, fmt.Errorf("create imported recipe: %w", err)
+	}
+	if err := SetRecipeSections(conn, r.RID, sections); err != nil {
+		return nil, err
+	}
+	r.Sections = sections
+	return r, nil
+}
+
+// GetRecipeIDBySource returns the rid of a recipe previously imported under the
+// given (source, external_id), or "" if none exists. A missing row is not an
+// error — it just means the recipe is new and should be created.
+func GetRecipeIDBySource(conn *pgxpool.Pool, source, externalID string) (string, error) {
+	var rid string
+	err := conn.QueryRow(context.Background(), sqlGetRecipeIDBySource, source, externalID).Scan(&rid)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("get recipe by source: %w", err)
+	}
+	return rid, nil
+}
+
 func GetRecipe(conn *pgxpool.Pool, rid string) (*models.Recipe, error) {
 	r := &models.Recipe{}
 	err := conn.QueryRow(context.Background(), sqlGetRecipe, rid).
-		Scan(&r.RID, &r.AuthorUID, &r.Name, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt, &r.IsPublic, &r.Calories, &r.Carbs, &r.Proteins, &r.Fats )
+		Scan(&r.RID, &r.AuthorUID, &r.Name, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt, &r.IsPublic, &r.Calories, &r.Carbs, &r.Proteins, &r.Fats)
 	if err != nil {
 		return nil, fmt.Errorf("get recipe: %w", err)
 	}
@@ -224,14 +267,14 @@ func ListRecipes(conn *pgxpool.Pool, nameFilter, ingredientFilter, familyFilter,
 		return nil, fmt.Errorf("list recipes: %w", err)
 	}
 	defer rows.Close()
-	
+
 	// slog.Info("user uid: ", userUID, "end userid", "List Recipes query", query)
 
 	var recipes []models.Recipe
 	for rows.Next() {
 		var r models.Recipe
 		err := rows.Scan(&r.RID, &r.AuthorUID, &r.Name, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt, &r.IsPublic, &r.Calories, &r.Carbs, &r.Proteins, &r.Fats)
-		 if err != nil {
+		if err != nil {
 			return nil, err
 		}
 		recipes = append(recipes, r)

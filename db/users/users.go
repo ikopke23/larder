@@ -2,11 +2,15 @@ package users
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/ikopke23/larder/models"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -70,6 +74,27 @@ func CreateUser(conn *pgxpool.Pool, username, email, passwordHash, passwordSalt 
 		return nil, fmt.Errorf("create user: %w", err)
 	}
 	return user, nil
+}
+
+// GetOrCreateSystemUser returns the user with the given username, creating it
+// if absent. It is meant for non-human import accounts (e.g. the TheMealDB
+// bot): the account is seeded with a random, unrecoverable password so it can
+// own recipes but can never be logged into.
+func GetOrCreateSystemUser(conn *pgxpool.Pool, username, email string) (*models.User, error) {
+	u, err := GetUserByUsername(conn, username)
+	if err == nil {
+		return u, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+
+	var buf [32]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return nil, fmt.Errorf("generate system user secret: %w", err)
+	}
+	secret := hex.EncodeToString(buf[:])
+	return CreateUser(conn, username, email, secret, secret)
 }
 
 func GetUserByUsername(conn *pgxpool.Pool, username string) (*models.User, error) {

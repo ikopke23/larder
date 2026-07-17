@@ -49,9 +49,9 @@ var migrations = []migrationDef{
 	{6, "add_ingredient_position_and_section", addIngredientPositionAndSectionUp, addIngredientPositionAndSectionDown},
 	{
 		version: 7,
-		name: "add_macros_to_recipe",
-		up: addMacrosUp,
-		down: addMacrosDown,
+		name:    "add_macros_to_recipe",
+		up:      addMacrosUp,
+		down:    addMacrosDown,
 	},
 	{
 		version: 8,
@@ -63,6 +63,7 @@ var migrations = []migrationDef{
 	{10, "add_membership_role", addMembershipRoleUp, addMembershipRoleDown},
 	{11, "add_password_reset_tokens", addPasswordResetTokensUp, addPasswordResetTokensDown},
 	{12, "lowercase_names", lowercaseNamesUp, lowercaseNamesDown},
+	{13, "add_recipe_source_external_id", addRecipeSourceExternalIDUp, addRecipeSourceExternalIDDown},
 }
 
 // Migration 1 — create_initial_schema
@@ -220,7 +221,7 @@ func newGoSource() *goSource {
 }
 
 func (s *goSource) Open(_ string) (source.Driver, error) { return newGoSource(), nil }
-func (s *goSource) Close() error                          { return nil }
+func (s *goSource) Close() error                         { return nil }
 
 func (s *goSource) First() (uint, error) {
 	if len(s.versions) == 0 {
@@ -480,6 +481,33 @@ func lowercaseNamesDown() string {
 DROP INDEX IF EXISTS users_username_lower_key;
 ALTER TABLE users ADD CONSTRAINT users_username_key UNIQUE (username);
 `
+}
+
+// Migration 13 — add_recipe_source_external_id
+//
+// Adds provenance columns so recipes pulled from external catalogs (e.g.
+// TheMealDB) can be deduped idempotently across repeated cron runs. The unique
+// index is partial: it only constrains rows that actually carry provenance,
+// leaving user-authored recipes (source/external_id NULL) unaffected.
+
+func addRecipeSourceExternalIDUp() string {
+	return `
+BEGIN;
+ALTER TABLE recipe ADD COLUMN IF NOT EXISTS source      TEXT;
+ALTER TABLE recipe ADD COLUMN IF NOT EXISTS external_id TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_recipe_source_external
+    ON recipe (source, external_id)
+    WHERE source IS NOT NULL AND external_id IS NOT NULL;
+COMMIT;`
+}
+
+func addRecipeSourceExternalIDDown() string {
+	return `
+BEGIN;
+DROP INDEX IF EXISTS idx_recipe_source_external;
+ALTER TABLE recipe DROP COLUMN IF EXISTS external_id;
+ALTER TABLE recipe DROP COLUMN IF EXISTS source;
+COMMIT;`
 }
 
 // RunMigrations opens a database connection and applies all pending migrations.

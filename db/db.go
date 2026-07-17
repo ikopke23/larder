@@ -72,10 +72,16 @@ CREATE TABLE IF NOT EXISTS recipe (
 	carbs 		  SMALLINT DEFAULT 0,
 	proteins	  SMALLINT DEFAULT 0,
 	fats 		  SMALLINT DEFAULT 0,
+	source        TEXT,
+	external_id   TEXT,
 	story_id      UUID REFERENCES story(sid) ON DELETE SET NULL,
 	disable_story BOOLEAN NOT NULL DEFAULT FALSE,
 	created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_recipe_source_external
+	ON recipe (source, external_id)
+	WHERE source IS NOT NULL AND external_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS recipe_section (
 	section_id  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
