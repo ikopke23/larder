@@ -2,8 +2,10 @@ package story
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
@@ -23,10 +25,30 @@ func newPool(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
+// createTestUser inserts a minimal user and registers cleanup. Returns uid.
+func createTestUser(t *testing.T, pool *pgxpool.Pool) string {
+	t.Helper()
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	var uid string
+	err := pool.QueryRow(context.Background(),
+		`INSERT INTO users (username, email, password_hash, password_salt)
+         VALUES ($1, $2, 'h', 's') RETURNING uid`,
+		"teststoryuser_"+suffix, "teststory_"+suffix+"@example.com",
+	).Scan(&uid)
+	if err != nil {
+		t.Fatalf("createTestUser: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM users WHERE uid = $1", uid)
+	})
+	return uid
+}
+
 func TestCreateStory(t *testing.T) {
 	pool := newPool(t)
+	uid := createTestUser(t, pool)
 
-	s, err := CreateStory(pool, "test-uid-1", "TestAuthor", "Test Story Title", "Once upon a time.")
+	s, err := CreateStory(pool, uid, "TestAuthor", "Test Story Title", "Once upon a time.")
 	if err != nil {
 		t.Fatalf("CreateStory: %v", err)
 	}
@@ -53,8 +75,9 @@ func TestCreateStory(t *testing.T) {
 
 func TestGetStory(t *testing.T) {
 	pool := newPool(t)
+	uid := createTestUser(t, pool)
 
-	created, err := CreateStory(pool, "test-uid-1", "TestAuthor", "Getable Story", "Body text.")
+	created, err := CreateStory(pool, uid, "TestAuthor", "Getable Story", "Body text.")
 	if err != nil {
 		t.Fatalf("setup CreateStory: %v", err)
 	}
@@ -85,8 +108,9 @@ func TestGetStory_NotFound(t *testing.T) {
 
 func TestListStories(t *testing.T) {
 	pool := newPool(t)
+	uid := createTestUser(t, pool)
 
-	s, err := CreateStory(pool, "test-uid-1", "Lister", "Listable Story", "Content.")
+	s, err := CreateStory(pool, uid, "Lister", "Listable Story", "Content.")
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}

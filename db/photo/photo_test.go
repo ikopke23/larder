@@ -47,8 +47,8 @@ func createTestRecipe(t *testing.T, pool *pgxpool.Pool, authorUID string) string
 	t.Helper()
 	var rid string
 	err := pool.QueryRow(context.Background(),
-		`INSERT INTO recipe (author_uid, name, steps, prep_time, cook_time, servings)
-         VALUES ($1, 'Test Recipe', '{}', 0, 0, 1) RETURNING rid`,
+		`INSERT INTO recipe (author_uid, name, prep_time, cook_time, servings)
+         VALUES ($1, 'Test Recipe', 0, 0, 1) RETURNING rid`,
 		authorUID,
 	).Scan(&rid)
 	if err != nil {

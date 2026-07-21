@@ -39,7 +39,7 @@ const (
             SELECT rid FROM recipe WHERE author_uid = u.uid
         )
         WHERE uif.fid = $1
-        GROUP BY u.uid, u.username, uif.role
+        GROUP BY u.uid, u.username, uif.role, uif.joined_at
         ORDER BY uif.joined_at ASC`
 
 	sqlAddMember = `INSERT INTO user_in_family (uid, fid) VALUES ($1, $2) ON CONFLICT DO NOTHING`

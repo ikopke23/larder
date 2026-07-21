@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,8 +62,9 @@ func TestCreateFamily(t *testing.T) {
 	if f.FID == "" {
 		t.Error("expected non-empty FID")
 	}
-	if f.Name != name {
-		t.Errorf("Name: got %q, want %q", f.Name, name)
+	// CreateFamily lowercases the stored name.
+	if want := strings.ToLower(name); f.Name != want {
+		t.Errorf("Name: got %q, want %q", f.Name, want)
 	}
 	if f.CreatedAt.IsZero() {
 		t.Error("expected non-zero CreatedAt")
