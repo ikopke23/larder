@@ -595,6 +595,60 @@ func TestListRecipesWithFamilyFilter(t *testing.T) {
 	}
 }
 
+func TestSetRecipeSource(t *testing.T) {
+	pool := newPool(t)
+	uid := createTestUser(t, pool)
+
+	r, err := CreateRecipe(pool, uid, "Source Test", singleSection(), 0, 0, 1, 0, 0, 0, 0)
+	if err != nil {
+		t.Fatalf("setup CreateRecipe: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM recipe WHERE rid = $1", r.RID)
+	})
+
+	// A newly created recipe has no source or external_id.
+	got, err := GetRecipe(pool, r.RID)
+	if err != nil {
+		t.Fatalf("GetRecipe: %v", err)
+	}
+	if got.Source != nil {
+		t.Errorf("expected nil Source on new recipe, got %q", *got.Source)
+	}
+	if got.ExternalID != nil {
+		t.Errorf("expected nil ExternalID on new recipe, got %q", *got.ExternalID)
+	}
+
+	// Setting a source round-trips; external_id stays nil.
+	src := "https://example.com/recipe"
+	if err := SetRecipeSource(pool, r.RID, &src); err != nil {
+		t.Fatalf("SetRecipeSource: %v", err)
+	}
+	got, err = GetRecipe(pool, r.RID)
+	if err != nil {
+		t.Fatalf("GetRecipe after set: %v", err)
+	}
+	if got.Source == nil || *got.Source != src {
+		t.Errorf("Source: got %v, want %q", got.Source, src)
+	}
+	if got.ExternalID != nil {
+		t.Errorf("ExternalID should stay nil, got %q", *got.ExternalID)
+	}
+
+	// A blank source clears the column back to NULL.
+	blank := "   "
+	if err := SetRecipeSource(pool, r.RID, &blank); err != nil {
+		t.Fatalf("SetRecipeSource (blank): %v", err)
+	}
+	got, err = GetRecipe(pool, r.RID)
+	if err != nil {
+		t.Fatalf("GetRecipe after clear: %v", err)
+	}
+	if got.Source != nil {
+		t.Errorf("expected nil Source after blank set, got %q", *got.Source)
+	}
+}
+
 func TestListRecipesAuthorSeesPrivate(t *testing.T) {
 	pool := newPool(t)
 	uid := createTestUser(t, pool)

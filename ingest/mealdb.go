@@ -124,24 +124,34 @@ func importMeal(ctx context.Context, conn *pgxpool.Pool, client *mealdb.Client, 
 
 	pr := mealdb.ToParsedRecipe(meal)
 
-	r, err := dbrecipe.CreateImportedRecipe(conn, authorUID, pr.Name, toModelSections(pr.Sections),
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	r, err := dbrecipe.CreateImportedRecipe(tx, authorUID, pr.Name, toModelSections(pr.Sections),
 		pr.PrepTime, pr.CookTime, pr.Servings, 0, 0, 0, 0, mealdb.SourceName, id)
 	if err != nil {
 		return err
 	}
 
 	for pos, ing := range pr.Ingredients {
-		dbIng, err := dbingredient.GetOrCreateIngredient(conn, ing.Name)
+		dbIng, err := dbingredient.GetOrCreateIngredient(tx, ing.Name)
 		if err != nil {
 			return fmt.Errorf("ingredient %q: %w", ing.Name, err)
 		}
-		if err := dbrecipe.AddIngredientToRecipe(conn, r.RID, dbIng.IID, ing.Quantity, ing.Unit, ing.Section, pos); err != nil {
+		if err := dbrecipe.AddIngredientToRecipe(tx, r.RID, dbIng.IID, ing.Quantity, ing.Unit, ing.Section, pos); err != nil {
 			return fmt.Errorf("attach ingredient %q: %w", ing.Name, err)
 		}
 	}
 
-	if err := dbrecipe.AddFamilyToRecipe(conn, r.RID, publicFID); err != nil {
+	if err := dbrecipe.AddFamilyToRecipe(tx, r.RID, publicFID); err != nil {
 		return fmt.Errorf("mark public: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit tx: %w", err)
 	}
 	return nil
 }

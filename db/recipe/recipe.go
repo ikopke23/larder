@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/ikopke23/larder/db/dbtx"
 	"github.com/ikopke23/larder/models"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -29,7 +30,7 @@ const (
         SELECT rid, author_uid, name, prep_time, cook_time, servings, story_id, disable_story, created_at,
             EXISTS(SELECT 1 FROM recipe_family rf JOIN family f ON rf.fid = f.fid
                    WHERE rf.rid = recipe.rid AND f.name = 'Public') AS is_public,
-				   calories, carbs, proteins, fats
+				   calories, carbs, proteins, fats, source, external_id
         FROM recipe WHERE rid = $1`
 
 	sqlGetRecipeIngredients = `
@@ -87,9 +88,27 @@ const (
         WHERE rid = $1 ORDER BY position`
 
 	sqlClearSections = `DELETE FROM recipe_section WHERE rid = $1`
+
+	sqlSetRecipeSource = `UPDATE recipe SET source = $2 WHERE rid = $1`
 )
 
-func SetRecipeSections(conn *pgxpool.Pool, rid string, sections []models.RecipeSection) error {
+// SetRecipeSource sets (or clears) the free-text/URL provenance of a
+// user-owned recipe. It never touches external_id, which is reserved for
+// catalog imports. A nil or blank source stores NULL.
+func SetRecipeSource(conn *pgxpool.Pool, rid string, source *string) error {
+	var val *string
+	if source != nil {
+		if s := strings.TrimSpace(*source); s != "" {
+			val = &s
+		}
+	}
+	if _, err := conn.Exec(context.Background(), sqlSetRecipeSource, rid, val); err != nil {
+		return fmt.Errorf("set recipe source: %w", err)
+	}
+	return nil
+}
+
+func SetRecipeSections(conn dbtx.Querier, rid string, sections []models.RecipeSection) error {
 	if _, err := conn.Exec(context.Background(), sqlClearSections, rid); err != nil {
 		return fmt.Errorf("clear sections: %w", err)
 	}
@@ -140,7 +159,7 @@ func CreateRecipe(conn *pgxpool.Pool, authorUID, name string, sections []models.
 // CreateImportedRecipe is CreateRecipe for recipes pulled from an external
 // catalog: it stamps a (source, external_id) provenance pair so repeated
 // imports can be deduped via GetRecipeIDBySource.
-func CreateImportedRecipe(conn *pgxpool.Pool, authorUID, name string, sections []models.RecipeSection, prepTime, cookTime, servings, calories, carbs, proteins, fats int, source, externalID string) (*models.Recipe, error) {
+func CreateImportedRecipe(conn dbtx.Querier, authorUID, name string, sections []models.RecipeSection, prepTime, cookTime, servings, calories, carbs, proteins, fats int, source, externalID string) (*models.Recipe, error) {
 	r := &models.Recipe{}
 	err := conn.QueryRow(context.Background(), sqlCreateImportedRecipe,
 		authorUID, name, prepTime, cookTime, servings, calories, carbs, proteins, fats, source, externalID,
@@ -173,7 +192,7 @@ func GetRecipeIDBySource(conn *pgxpool.Pool, source, externalID string) (string,
 func GetRecipe(conn *pgxpool.Pool, rid string) (*models.Recipe, error) {
 	r := &models.Recipe{}
 	err := conn.QueryRow(context.Background(), sqlGetRecipe, rid).
-		Scan(&r.RID, &r.AuthorUID, &r.Name, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt, &r.IsPublic, &r.Calories, &r.Carbs, &r.Proteins, &r.Fats)
+		Scan(&r.RID, &r.AuthorUID, &r.Name, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt, &r.IsPublic, &r.Calories, &r.Carbs, &r.Proteins, &r.Fats, &r.Source, &r.ExternalID)
 	if err != nil {
 		return nil, fmt.Errorf("get recipe: %w", err)
 	}
@@ -348,7 +367,7 @@ func DeleteRecipe(conn *pgxpool.Pool, rid string) error {
 	return err
 }
 
-func AddIngredientToRecipe(conn *pgxpool.Pool, rid, iid string, quantity float64, unit, section string, position int) error {
+func AddIngredientToRecipe(conn dbtx.Querier, rid, iid string, quantity float64, unit, section string, position int) error {
 	_, err := conn.Exec(context.Background(), sqlAddIngredientToRecipe, rid, iid, quantity, unit, section, position)
 	return err
 }
@@ -368,7 +387,7 @@ func ClearRecipeEquipment(conn *pgxpool.Pool, rid string) error {
 	return err
 }
 
-func AddFamilyToRecipe(conn *pgxpool.Pool, rid, fid string) error {
+func AddFamilyToRecipe(conn dbtx.Querier, rid, fid string) error {
 	_, err := conn.Exec(context.Background(), sqlAddFamilyToRecipe, rid, fid)
 	return err
 }

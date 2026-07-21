@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/ikopke23/larder/db/dbtx"
 	"github.com/ikopke23/larder/models"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -18,7 +19,7 @@ const (
 	sqlListIngredients = `SELECT iid, name FROM ingredient ORDER BY name`
 )
 
-func GetOrCreateIngredient(conn *pgxpool.Pool, name string) (*models.Ingredient, error) {
+func GetOrCreateIngredient(conn dbtx.Querier, name string) (*models.Ingredient, error) {
 	ing := &models.Ingredient{}
 	err := conn.QueryRow(context.Background(), sqlGetOrCreateIngredient,
 		strings.ToLower(name),

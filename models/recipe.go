@@ -42,4 +42,6 @@ type Recipe struct {
 	Carbs          int                `json:"carbs"`
 	Proteins       int                `json:"proteins"`
 	Fats           int                `json:"fats"`
+	Source         *string            `json:"source,omitempty"`
+	ExternalID     *string            `json:"external_id,omitempty"`
 }

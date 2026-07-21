@@ -28,6 +28,7 @@ type recipeBody struct {
 	Carbs       int                       `json:"carbs"`
 	Proteins    int                       `json:"proteins"`
 	Fats        int                       `json:"fats"`
+	Source      *string                   `json:"source"`
 }
 
 func handleListRecipes(w http.ResponseWriter, r *http.Request) {
@@ -82,6 +83,11 @@ func handleCreateRecipe(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, fid := range body.FamilyIDs {
 		dbrecipe.AddFamilyToRecipe(conn, recipe.RID, fid)
+	}
+
+	if err := dbrecipe.SetRecipeSource(conn, recipe.RID, body.Source); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to set recipe source")
+		return
 	}
 
 	// Reload with ingredients/equipment
@@ -166,6 +172,11 @@ func handleUpdateRecipe(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, fid := range body.FamilyIDs {
 		dbrecipe.AddFamilyToRecipe(conn, rid, fid)
+	}
+
+	if err := dbrecipe.SetRecipeSource(conn, rid, body.Source); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to set recipe source")
+		return
 	}
 
 	full, err := dbrecipe.GetRecipe(conn, rid)

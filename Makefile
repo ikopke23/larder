@@ -12,7 +12,7 @@ endif
 .PHONY: build install uninstall test vet lint fix fmt fmt-check coverage clean cov-map
 
 build:
-	$(GO) build -o bin/$(BINARY) ./$(BINARY)
+	$(GO) build -o bin/$(BINARY) .
 
 install: build
 	install -m 755 bin/$(BINARY) $(DESTDIR)/$(BINARY)
