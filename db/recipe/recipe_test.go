@@ -117,7 +117,7 @@ func TestListRecipes(t *testing.T) {
 	})
 
 	// No filters
-	list, err := ListRecipes(pool, "", "", "", uid)
+	list, err := ListRecipes(pool, "", nil, "", uid)
 	if err != nil {
 		t.Fatalf("ListRecipes: %v", err)
 	}
@@ -133,7 +133,7 @@ func TestListRecipes(t *testing.T) {
 	}
 
 	// Name filter — should find it
-	filtered, err := ListRecipes(pool, "Listable", "", "", uid)
+	filtered, err := ListRecipes(pool, "Listable", nil, "", uid)
 	if err != nil {
 		t.Fatalf("ListRecipes (name filter): %v", err)
 	}
@@ -149,7 +149,7 @@ func TestListRecipes(t *testing.T) {
 	}
 
 	// Name filter — should not find it
-	none, err := ListRecipes(pool, "zzz_no_match_zzz", "", "", uid)
+	none, err := ListRecipes(pool, "zzz_no_match_zzz", nil, "", uid)
 	if err != nil {
 		t.Fatalf("ListRecipes (no-match filter): %v", err)
 	}
@@ -157,6 +157,102 @@ func TestListRecipes(t *testing.T) {
 		if rec.RID == r.RID {
 			t.Error("recipe unexpectedly found with non-matching name filter")
 		}
+	}
+}
+
+func TestListRecipesByIngredients(t *testing.T) {
+	pool := newPool(t)
+	uid := createTestUser(t, pool)
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+
+	eggName := "egg" + suffix
+	flourName := "flour" + suffix
+	butterName := "butter" + suffix
+
+	newIngredient := func(name string) string {
+		var iid string
+		err := pool.QueryRow(context.Background(),
+			`INSERT INTO ingredient (name) VALUES ($1)
+             ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name RETURNING iid`, name,
+		).Scan(&iid)
+		if err != nil {
+			t.Fatalf("insert ingredient %q: %v", name, err)
+		}
+		return iid
+	}
+	eggIID := newIngredient(eggName)
+	flourIID := newIngredient(flourName)
+	butterIID := newIngredient(butterName)
+
+	// full: has both searched ingredients
+	full, err := CreateRecipe(pool, uid, "Full Match "+suffix, singleSection(), 0, 0, 1, 0, 0, 0, 0)
+	if err != nil {
+		t.Fatalf("setup full: %v", err)
+	}
+	t.Cleanup(func() { pool.Exec(context.Background(), "DELETE FROM recipe WHERE rid = $1", full.RID) })
+	if err := AddIngredientToRecipe(pool, full.RID, eggIID, 1, "", "", 0); err != nil {
+		t.Fatalf("add egg to full: %v", err)
+	}
+	if err := AddIngredientToRecipe(pool, full.RID, flourIID, 1, "", "", 1); err != nil {
+		t.Fatalf("add flour to full: %v", err)
+	}
+
+	// partial: has only one searched ingredient
+	partial, err := CreateRecipe(pool, uid, "Partial Match "+suffix, singleSection(), 0, 0, 1, 0, 0, 0, 0)
+	if err != nil {
+		t.Fatalf("setup partial: %v", err)
+	}
+	t.Cleanup(func() { pool.Exec(context.Background(), "DELETE FROM recipe WHERE rid = $1", partial.RID) })
+	if err := AddIngredientToRecipe(pool, partial.RID, eggIID, 1, "", "", 0); err != nil {
+		t.Fatalf("add egg to partial: %v", err)
+	}
+
+	// none: has neither searched ingredient
+	none, err := CreateRecipe(pool, uid, "No Match "+suffix, singleSection(), 0, 0, 1, 0, 0, 0, 0)
+	if err != nil {
+		t.Fatalf("setup none: %v", err)
+	}
+	t.Cleanup(func() { pool.Exec(context.Background(), "DELETE FROM recipe WHERE rid = $1", none.RID) })
+	if err := AddIngredientToRecipe(pool, none.RID, butterIID, 1, "", "", 0); err != nil {
+		t.Fatalf("add butter to none: %v", err)
+	}
+
+	results, err := ListRecipes(pool, "", []string{eggName, flourName}, "", uid)
+	if err != nil {
+		t.Fatalf("ListRecipes by ingredients: %v", err)
+	}
+
+	byRID := map[string]models.Recipe{}
+	for _, r := range results {
+		byRID[r.RID] = r
+	}
+
+	if r, ok := byRID[full.RID]; !ok {
+		t.Error("full-match recipe missing from results")
+	} else if r.MatchCount != 2 {
+		t.Errorf("full MatchCount: got %d, want 2", r.MatchCount)
+	}
+	if r, ok := byRID[partial.RID]; !ok {
+		t.Error("partial-match recipe missing from results")
+	} else if r.MatchCount != 1 {
+		t.Errorf("partial MatchCount: got %d, want 1", r.MatchCount)
+	}
+	if _, ok := byRID[none.RID]; ok {
+		t.Error("no-match recipe should be excluded from results")
+	}
+
+	// Ordering: full match (2) sorts before partial match (1).
+	idxFull, idxPartial := -1, -1
+	for i, r := range results {
+		switch r.RID {
+		case full.RID:
+			idxFull = i
+		case partial.RID:
+			idxPartial = i
+		}
+	}
+	if idxFull >= 0 && idxPartial >= 0 && idxFull > idxPartial {
+		t.Errorf("expected full match before partial: idxFull=%d idxPartial=%d", idxFull, idxPartial)
 	}
 }
 
@@ -573,7 +669,7 @@ func TestListRecipesWithFamilyFilter(t *testing.T) {
 		pool.Exec(context.Background(), "DELETE FROM recipe WHERE rid = $1", notInFamily.RID)
 	})
 
-	filtered, err := ListRecipes(pool, "", "", fid, uid)
+	filtered, err := ListRecipes(pool, "", nil, fid, uid)
 	if err != nil {
 		t.Fatalf("ListRecipes with family filter: %v", err)
 	}
@@ -662,7 +758,7 @@ func TestListRecipesAuthorSeesPrivate(t *testing.T) {
 	})
 
 	// Author can see it
-	list, err := ListRecipes(pool, "", "", "", uid)
+	list, err := ListRecipes(pool, "", nil, "", uid)
 	if err != nil {
 		t.Fatalf("ListRecipes (author): %v", err)
 	}
@@ -678,7 +774,7 @@ func TestListRecipesAuthorSeesPrivate(t *testing.T) {
 	}
 
 	// Anonymous cannot see it
-	anonList, err := ListRecipes(pool, "", "", "", "")
+	anonList, err := ListRecipes(pool, "", nil, "", "")
 	if err != nil {
 		t.Fatalf("ListRecipes (anon): %v", err)
 	}

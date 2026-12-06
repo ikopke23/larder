@@ -44,4 +44,5 @@ type Recipe struct {
 	Fats           int                `json:"fats"`
 	Source         *string            `json:"source,omitempty"`
 	ExternalID     *string            `json:"external_id,omitempty"`
+	MatchCount     int                `json:"match_count,omitempty"`
 }

@@ -43,12 +43,14 @@ const (
         SELECT e.eid, e.name FROM recipe_equipment re
         JOIN equipment e ON re.eid = e.eid WHERE re.rid = $1`
 
-	sqlListRecipesBase = `
+	sqlListRecipesSelect = `
         SELECT DISTINCT r.rid, r.author_uid, r.name, r.prep_time, r.cook_time, r.servings,
             r.story_id, r.disable_story, r.created_at,
             EXISTS(SELECT 1 FROM recipe_family rf2 JOIN family f2 ON rf2.fid = f2.fid
                    WHERE rf2.rid = r.rid AND f2.name = 'Public') AS is_public,
-            r.calories, r.carbs, r.proteins, r.fats
+            r.calories, r.carbs, r.proteins, r.fats`
+
+	sqlListRecipesFrom = `
         FROM recipe r`
 
 	sqlListRecipesOrder = ` ORDER BY r.created_at DESC`
@@ -235,16 +237,36 @@ func GetRecipe(conn *pgxpool.Pool, rid string) (*models.Recipe, error) {
 	return r, nil
 }
 
-func ListRecipes(conn *pgxpool.Pool, nameFilter, ingredientFilter, familyFilter, userUID string) ([]models.Recipe, error) {
-	query := sqlListRecipesBase
+func ListRecipes(conn *pgxpool.Pool, nameFilter string, ingredientFilters []string, familyFilter, userUID string) ([]models.Recipe, error) {
+	searching := len(ingredientFilters) > 0
+
 	args := []any{}
 	argN := 1
 
-	if ingredientFilter != "" {
-		query += fmt.Sprintf(` JOIN recipe_ingredient ri ON r.rid = ri.rid JOIN ingredient i ON ri.iid = i.iid AND i.name LIKE $%d`, argN)
-		args = append(args, "%"+strings.ToLower(ingredientFilter)+"%")
+	// When searching by ingredient, the pill list is the first placeholder ($1),
+	// keeping the remaining filters' argument order unchanged. Terms are lowercased
+	// to match how ingredient names are stored (see ingredient.GetOrCreateIngredient).
+	var pillsArg int
+	if searching {
+		terms := make([]string, len(ingredientFilters))
+		for i, t := range ingredientFilters {
+			terms[i] = strings.ToLower(t)
+		}
+		args = append(args, terms)
+		pillsArg = argN
 		argN++
 	}
+
+	query := sqlListRecipesSelect
+	if searching {
+		// match_count: how many of the searched pills this recipe satisfies
+		// (substring match). Drives the X/N badge and full-matches-first ordering.
+		query += fmt.Sprintf(`,
+            (SELECT count(*) FROM unnest($%d::text[]) AS term
+             WHERE EXISTS(SELECT 1 FROM recipe_ingredient ri JOIN ingredient i ON ri.iid = i.iid
+                          WHERE ri.rid = r.rid AND i.name LIKE '%%' || term || '%%')) AS match_count`, pillsArg)
+	}
+	query += sqlListRecipesFrom
 
 	// Visibility filtering via WHERE EXISTS so recipes with no family rows are not eliminated
 	if userUID != "" {
@@ -279,7 +301,20 @@ func ListRecipes(conn *pgxpool.Pool, nameFilter, ingredientFilter, familyFilter,
 		argN++
 	}
 
-	query += sqlListRecipesOrder
+	// Restrict to recipes matching at least one searched ingredient (partial
+	// matches are kept and surfaced via match_count / the X/N badge).
+	if searching {
+		query += fmt.Sprintf(` AND EXISTS(
+            SELECT 1 FROM recipe_ingredient ri JOIN ingredient i ON ri.iid = i.iid
+            WHERE ri.rid = r.rid
+              AND i.name LIKE ANY(SELECT '%%' || term || '%%' FROM unnest($%d::text[]) term))`, pillsArg)
+	}
+
+	if searching {
+		query += ` ORDER BY match_count DESC, r.created_at DESC`
+	} else {
+		query += sqlListRecipesOrder
+	}
 
 	rows, err := conn.Query(context.Background(), query, args...)
 	if err != nil {
@@ -287,14 +322,17 @@ func ListRecipes(conn *pgxpool.Pool, nameFilter, ingredientFilter, familyFilter,
 	}
 	defer rows.Close()
 
-	// slog.Info("user uid: ", userUID, "end userid", "List Recipes query", query)
-
 	var recipes []models.Recipe
 	for rows.Next() {
 		var r models.Recipe
-		err := rows.Scan(&r.RID, &r.AuthorUID, &r.Name, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt, &r.IsPublic, &r.Calories, &r.Carbs, &r.Proteins, &r.Fats)
-		if err != nil {
-			return nil, err
+		if searching {
+			if err := rows.Scan(&r.RID, &r.AuthorUID, &r.Name, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt, &r.IsPublic, &r.Calories, &r.Carbs, &r.Proteins, &r.Fats, &r.MatchCount); err != nil {
+				return nil, err
+			}
+		} else {
+			if err := rows.Scan(&r.RID, &r.AuthorUID, &r.Name, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt, &r.IsPublic, &r.Calories, &r.Carbs, &r.Proteins, &r.Fats); err != nil {
+				return nil, err
+			}
 		}
 		recipes = append(recipes, r)
 	}
