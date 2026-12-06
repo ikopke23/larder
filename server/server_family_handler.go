@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	dbfamily "github.com/ikopke23/larder/db/family"
@@ -57,7 +58,7 @@ func handleAddMember(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	user, err := dbusers.GetUserByUsername(conn, body.Username)
+	user, err := dbusers.GetUserByUsername(conn, strings.TrimSpace(body.Username))
 	if err != nil {
 		writeError(w, http.StatusNotFound, "user not found")
 		return

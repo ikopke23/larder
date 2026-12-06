@@ -83,6 +83,9 @@ func CreateUser(conn *pgxpool.Pool, username, email, passwordHash, passwordSalt 
 func GetOrCreateSystemUser(conn *pgxpool.Pool, username, email string) (*models.User, error) {
 	u, err := GetUserByUsername(conn, username)
 	if err == nil {
+		if !strings.EqualFold(u.Email, email) {
+			return nil, fmt.Errorf("system user %q exists but belongs to another account (email %q)", username, u.Email)
+		}
 		return u, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {

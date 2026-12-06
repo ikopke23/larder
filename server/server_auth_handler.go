@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/mail"
+	"strings"
 	"time"
 
 	dbfamily "github.com/ikopke23/larder/db/family"
@@ -30,6 +32,19 @@ func handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "username, email, and password required")
 		return
 	}
+	username, msg := validateUsername(body.Username)
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	// Require a real address: forgot-password looks an identifier up as an
+	// email before a username, so an "email" like "alice" would shadow the
+	// user named alice.
+	email := strings.TrimSpace(body.Email)
+	if addr, err := mail.ParseAddress(email); err != nil || addr.Address != email {
+		writeError(w, http.StatusBadRequest, "invalid email address")
+		return
+	}
 
 	salt, err := generateSalt()
 	if err != nil {
@@ -38,7 +53,7 @@ func handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	hash := hashPassword(body.Password, salt)
 
-	user, err := dbusers.CreateUser(conn, body.Username, body.Email, hash, salt)
+	user, err := dbusers.CreateUser(conn, username, email, hash, salt)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -72,7 +87,7 @@ func handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := dbusers.GetUserByUsername(conn, body.Username)
+	user, err := dbusers.GetUserByUsername(conn, strings.TrimSpace(body.Username))
 	if err != nil {
 		slog.Error("login: user lookup failed", "username", body.Username, "err", err)
 		writeError(w, http.StatusUnauthorized, "invalid credentials")
@@ -114,9 +129,10 @@ func handleForgotPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := dbusers.GetUserByEmail(conn, body.Identifier)
+	identifier := strings.TrimSpace(body.Identifier)
+	user, err := dbusers.GetUserByEmail(conn, identifier)
 	if err != nil {
-		user, err = dbusers.GetUserByUsername(conn, body.Identifier)
+		user, err = dbusers.GetUserByUsername(conn, identifier)
 	}
 
 	if err != nil {

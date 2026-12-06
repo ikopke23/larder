@@ -21,10 +21,17 @@ func handleGetMe(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to get user")
 		return
 	}
+	// Re-issue the token so the client's username claim matches the new name.
+	token, err := issueToken(user.UID, user.Username)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to issue token")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"uid":        user.UID,
 		"username":   user.Username,
 		"created_at": user.CreatedAt,
+		"token":      token,
 	})
 }
 
@@ -37,11 +44,12 @@ func handlePatchMe(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if len(body.Username) < 2 {
-		writeError(w, http.StatusBadRequest, "username must be at least 2 characters")
+	username, msg := validateUsername(body.Username)
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
-	user, err := dbusers.UpdateUsername(conn, uid, body.Username)
+	user, err := dbusers.UpdateUsername(conn, uid, username)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -51,10 +59,17 @@ func handlePatchMe(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	// Re-issue the token so the client's username claim matches the new name.
+	token, err := issueToken(user.UID, user.Username)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to issue token")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"uid":        user.UID,
 		"username":   user.Username,
 		"created_at": user.CreatedAt,
+		"token":      token,
 	})
 }
 

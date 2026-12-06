@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/golang-jwt/jwt/v5"
+	dbusers "github.com/ikopke23/larder/db/users"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/argon2"
 )
@@ -181,6 +182,17 @@ func getUID(r *http.Request) string {
 func getUsername(r *http.Request) string {
 	v, _ := r.Context().Value(ctxUsername).(string)
 	return v
+}
+
+// currentUsername returns the caller's username as stored now. The JWT's
+// username claim goes stale after a rename (and the old name may since have
+// been taken by someone else), so anything that records a name reads it from
+// the database, falling back to the claim only if the lookup fails.
+func currentUsername(r *http.Request) string {
+	if name, err := dbusers.GetUsernameByUID(conn, getUID(r)); err == nil {
+		return name
+	}
+	return getUsername(r)
 }
 
 // tryGetUID parses an optional Bearer token and returns the uid claim.

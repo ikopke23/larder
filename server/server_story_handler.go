@@ -17,8 +17,8 @@ func handleCreateStory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	authorName := getUsername(r)
 	authorUID := getUID(r)
+	authorName := currentUsername(r)
 	s, err := dbstory.CreateStory(conn, authorUID, authorName, body.Name, body.Body)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create story")
@@ -64,7 +64,7 @@ func handleUpdateStory(w http.ResponseWriter, r *http.Request) {
 	if existing.AuthorUID != nil && !requireOwner(w, *existing.AuthorUID, getUID(r)) {
 		return
 	}
-	authorName := getUsername(r)
+	authorName := currentUsername(r)
 	s, err := dbstory.UpdateStory(conn, sid, body.Name, body.Body, authorName)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update story")
