@@ -3,6 +3,7 @@ package parser
 import (
 	"math"
 	"testing"
+	"time"
 )
 
 func approx(a, b float64) bool {
@@ -372,24 +373,124 @@ func sectionCounts(ings []ParsedIngredient) map[string]int {
 }
 
 func TestParseIngredients_SectionHeaderFormats(t *testing.T) {
+	cases := []struct {
+		name        string
+		text        string
+		first, last string
+	}{
+		{"markdown", "Pie\n\n## Ingredients\n\n### Crust\n2 cups flour\n1 cup butter\n\n### Filling\n4 apples\n1 cup sugar\n", "Crust", "Filling"},
+		{"markdown-closing", "Pie\n\nIngredients\n### Crust ###\n2 cups flour\n1 cup butter\n### Filling ###\n4 apples\n1 cup sugar\n", "Crust", "Filling"},
+		{"bold", "Pie\n\nIngredients\n**Crust**\n2 cups flour\n1 cup butter\n**Filling:**\n4 apples\n1 cup sugar\n", "Crust", "Filling"},
+		{"bold-underscore", "Pie\n\nIngredients\n__Crust__\n2 cups flour\n1 cup butter\n__Filling__\n4 apples\n1 cup sugar\n", "Crust", "Filling"},
+		{"for-no-colon", "Pie\n\nIngredients\nFor the crust\n2 cups flour\n1 cup butter\nFor the filling\n4 apples\n1 cup sugar\n", "For the crust", "For the filling"},
+		// A bare title only counts between two groups, so the first group stays unsectioned.
+		{"bare-title", "Pie\n\nIngredients\n\nCrust\n2 cups flour\n1 cup butter\n\nFilling\n4 apples\n1 cup sugar\n", "", "Filling"},
+		{"bare-title-unicode", "Pie\n\nIngredients\n2 cups flour\n1 cup butter\n\nÉclair Cream\n4 apples\n1 cup sugar\n", "", "Éclair Cream"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := Parse(tc.text)
+			if len(r.Ingredients) != 4 {
+				t.Fatalf("got %d ingredients, want 4: %+v", len(r.Ingredients), r.Ingredients)
+			}
+			for i, ing := range r.Ingredients {
+				want := tc.first
+				if i >= 2 {
+					want = tc.last
+				}
+				if ing.Section != want {
+					t.Errorf("ingredient %q section = %q, want %q", ing.Name, ing.Section, want)
+				}
+			}
+		})
+	}
+}
+
+// Lines that look a bit like headers but aren't must not open a section.
+func TestParseIngredients_NotHeaders(t *testing.T) {
 	cases := map[string]string{
-		"markdown":     "Pie\n\n## Ingredients\n\n### Crust\n2 cups flour\n1 cup butter\n\n### Filling\n4 apples\n1 cup sugar\n",
-		"bold":         "Pie\n\nIngredients\n**Crust**\n2 cups flour\n1 cup butter\n**Filling:**\n4 apples\n1 cup sugar\n",
-		"for-no-colon": "Pie\n\nIngredients\nFor the crust\n2 cups flour\n1 cup butter\nFor the filling\n4 apples\n1 cup sugar\n",
-		"bare-title":   "Pie\n\nIngredients\n\nCrust\n2 cups flour\n1 cup butter\n\nFilling\n4 apples\n1 cup sugar\n",
+		"double-spaced unquantified":   "Soup\n\nIngredients\n\n2 cups stock\n\nSalt\n\n1 onion\n\n2 carrots\n",
+		"unquantified first item":      "Soup\n\nIngredients\n\nOlive oil\n2 cups stock\n1 onion\n",
+		"italic note":                  "Soup\n\nIngredients\n2 cups stock\n*optional*\n1 onion\n",
+		"italic note with colon":       "Soup\n\nIngredients\n2 cups stock\n*Note: use low sodium*\n1 onion\n",
+		"for with mid colon":           "Soup\n\nIngredients\n2 cups stock\nFor serving: lemon wedges\n1 onion\n",
+		"mismatched bold":              "Soup\n\nIngredients\n2 cups stock\n**Garnish*\n1 onion\n",
+		"lowercase bare title":         "Soup\n\nIngredients\n2 cups stock\n\ngarnish\n1 onion\n",
+		"bare title not above an item": "Soup\n\nIngredients\n2 cups stock\n\nGarnish\n\n1 onion\n",
 	}
 	for name, text := range cases {
 		t.Run(name, func(t *testing.T) {
-			r := Parse(text)
-			c := sectionCounts(r.Ingredients)
-			crust, filling := "Crust", "Filling"
-			if name == "for-no-colon" {
-				crust, filling = "For the crust", "For the filling"
-			}
-			if c[crust] != 2 || c[filling] != 2 {
-				t.Errorf("sections = %v, want 2 in %q and 2 in %q", c, crust, filling)
+			for _, ing := range Parse(text).Ingredients {
+				if ing.Section != "" {
+					t.Errorf("ingredient %q got section %q, want none", ing.Name, ing.Section)
+				}
 			}
 		})
+	}
+}
+
+func TestParseIngredients_HTMLUnquantifiedFirstItem(t *testing.T) {
+	page := `<html><body><h1>Soup</h1><h3>Ingredients</h3><ul><li>Olive oil</li><li>2 cups stock</li><li>1 onion</li></ul>` +
+		`<ul><li><p>2 carrots</p></li><li><p>Salt</p></li><li><p>1 leek</p></li></ul></body></html>`
+	for _, ing := range Parse(htmlToText([]byte(page))).Ingredients {
+		if ing.Section != "" {
+			t.Errorf("ingredient %q got section %q, want none", ing.Name, ing.Section)
+		}
+	}
+}
+
+func TestParseSteps_SectionHeaders(t *testing.T) {
+	text := "Pie\n\nIngredients\n2 cups flour\n\nInstructions\n\nCrust\n1. Mix the flour and butter.\n2. Roll out the dough.\n\nFilling:\n1. Slice the apples thinly.\n" +
+		"For best results use fresh apples\n"
+	r := Parse(text)
+	if len(r.Sections) != 2 {
+		t.Fatalf("got %d step sections, want 2: %+v", len(r.Sections), r.Sections)
+	}
+	if r.Sections[0].Title != "Crust" || len(r.Sections[0].Steps) != 2 {
+		t.Errorf("section 0 = %+v, want Crust with 2 steps", r.Sections[0])
+	}
+	// "For best results..." has no colon, so in the directions it is a step, not a header.
+	if r.Sections[1].Title != "Filling" || len(r.Sections[1].Steps) != 2 {
+		t.Errorf("section 1 = %+v, want Filling with 2 steps", r.Sections[1])
+	}
+}
+
+func TestParseIngredients_SectionAfterEquipment(t *testing.T) {
+	text := "Pie\n\nEquipment\nRolling pin\n\nFor the crust:\n2 cups flour\n1 cup butter\n"
+	c := sectionCounts(Parse(text).Ingredients)
+	if c["For the crust"] != 2 {
+		t.Errorf("sections = %v, want 2 in \"For the crust\"", c)
+	}
+}
+
+func TestParse_HeaderAfterIngredientsAndEquipmentStartsSteps(t *testing.T) {
+	text := "Pie\n\nIngredients\n2 cups flour\n\nEquipment\nRolling pin\n\nFor the sauce:\n1. Simmer the tomatoes gently.\n"
+	r := Parse(text)
+	if len(r.Sections) != 1 || r.Sections[0].Title != "For the sauce" {
+		t.Errorf("sections = %+v, want one step section titled \"For the sauce\"", r.Sections)
+	}
+	if c := sectionCounts(r.Ingredients); c[""] != 1 {
+		t.Errorf("ingredient sections = %v, want flour unsectioned", c)
+	}
+}
+
+func TestParseIngredients_ProseCancelsPendingHeader(t *testing.T) {
+	text := "Pie\n\nFor the crust:\nThis is a lovely recipe my grandmother made.\n2 cups flour\n"
+	if c := sectionCounts(Parse(text).Ingredients); c[""] != 1 {
+		t.Errorf("sections = %v, want flour unsectioned", c)
+	}
+}
+
+func TestDetectName_Decorated(t *testing.T) {
+	cases := map[string]string{
+		"**Apple Pie**\n2 cups flour\n":             "Apple Pie",
+		"## Ingredients\nApple Pie\n2 cups flour\n": "Apple Pie",
+		"# ##\nApple Pie\n":                         "Apple Pie",
+	}
+	for text, want := range cases {
+		if got := Parse(text).Name; got != want {
+			t.Errorf("Parse(%q).Name = %q, want %q", text, got, want)
+		}
 	}
 }
 
@@ -423,16 +524,85 @@ func TestParseIngredients_TitleNotSection(t *testing.T) {
 }
 
 func TestBackfillIngredientSections(t *testing.T) {
-	target := []ParsedIngredient{{Name: "flour"}, {Name: "sugar"}, {Name: "butter"}, {Name: "sugar"}}
-	source := []ParsedIngredient{
-		{Name: "flour", Section: "Cake"}, {Name: "sugar", Section: "Cake"},
-		{Name: "butter", Section: "Frosting"}, {Name: "Sugar", Section: "Frosting"},
+	src := func(pairs ...string) []ParsedIngredient {
+		var out []ParsedIngredient
+		for i := 0; i < len(pairs); i += 2 {
+			out = append(out, ParsedIngredient{Name: pairs[i], Section: pairs[i+1]})
+		}
+		return out
 	}
+	cases := []struct {
+		name   string
+		target []ParsedIngredient
+		source []ParsedIngredient
+		want   []string
+	}{
+		{"repeated names in order",
+			src("flour", "", "sugar", "", "butter", "", "sugar", ""),
+			src("flour", "Cake", "sugar", "Cake", "butter", "Frosting", "Sugar", "Frosting"),
+			[]string{"Cake", "Cake", "Frosting", "Frosting"}},
+		{"out of order item does not shift the rest",
+			src("salt", "", "flour", "", "butter", ""),
+			src("flour", "Cake", "butter", "Frosting", "salt", "Frosting"),
+			[]string{"Frosting", "Cake", "Frosting"}},
+		{"existing section kept",
+			src("flour", "Existing", "sugar", ""),
+			src("flour", "Cake", "sugar", "Cake"),
+			[]string{"Existing", "Cake"}},
+		{"unmatched name left empty",
+			src("flour", "", "saffron", "", "sugar", ""),
+			src("flour", "Cake", "sugar", "Cake"),
+			[]string{"Cake", "", "Cake"}},
+		{"source without sections",
+			src("flour", "", "sugar", ""),
+			src("flour", "", "sugar", ""),
+			[]string{"", ""}},
+		{"too few matches",
+			src("flour", "", "sugar", "", "eggs", ""),
+			src("flour", "Notes", "rice", "Notes"),
+			[]string{"", "", ""}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			backfillIngredientSections(tc.target, tc.source)
+			for i, w := range tc.want {
+				if tc.target[i].Section != w {
+					t.Errorf("target[%d] (%s).Section = %q, want %q", i, tc.target[i].Name, tc.target[i].Section, w)
+				}
+			}
+		})
+	}
+}
+
+func TestBackfillIngredientSections_LargeDisjointInputIsFast(t *testing.T) {
+	target := make([]ParsedIngredient, 60000)
+	source := make([]ParsedIngredient, 60000)
+	for i := range target {
+		target[i] = ParsedIngredient{Name: "A"}
+		source[i] = ParsedIngredient{Name: "B", Section: "X"}
+	}
+	start := time.Now()
 	backfillIngredientSections(target, source)
-	want := []string{"Cake", "Cake", "Frosting", "Frosting"}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("backfill took %v on disjoint 60k×60k input, want linear time", d)
+	}
+}
+
+func TestMapJSONLD_BackfillsSectionsFromHTML(t *testing.T) {
+	page := `<html><body><h1>Apple Pie</h1><h4>Crust</h4><ul><li>2 cups flour</li><li>1 cup butter</li></ul>` +
+		`<h4>Filling</h4><ul><li>4 apples</li><li>1 cup sugar</li></ul></body></html>`
+	ld := map[string]any{
+		"name":             "Apple Pie",
+		"recipeIngredient": []any{"2 cups flour", "1 cup butter", "4 apples", "1 cup sugar"},
+	}
+	r := mapJSONLD(ld, []byte(page))
+	want := []string{"Crust", "Crust", "Filling", "Filling"}
+	if len(r.Ingredients) != len(want) {
+		t.Fatalf("got %d ingredients, want %d", len(r.Ingredients), len(want))
+	}
 	for i, w := range want {
-		if target[i].Section != w {
-			t.Errorf("target[%d].Section = %q, want %q", i, target[i].Section, w)
+		if r.Ingredients[i].Section != w {
+			t.Errorf("ingredient %q section = %q, want %q", r.Ingredients[i].Name, r.Ingredients[i].Section, w)
 		}
 	}
 }

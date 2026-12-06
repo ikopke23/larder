@@ -340,16 +340,19 @@ func htmlToText(body []byte) string {
 			if skipTags[tag] {
 				return // skip entire subtree
 			}
+			start := sb.Len()
 			for c := n.FirstChild; c != nil; c = c.NextSibling {
 				walk(c, skip)
 			}
-			if blockTags[tag] {
-				sb.WriteString("\n")
+			// Write headings as "Heading:" so the text parser's colon rule
+			// picks up ingredient group names on recipe sites (e.g. WPRM's
+			// <h4>For the sauce</h4>) without relying on looser heuristics.
+			if isHeadingTag(tag) {
+				if text := strings.TrimSpace(sb.String()[start:]); text != "" && !strings.HasSuffix(text, ":") {
+					sb.WriteString(":")
+				}
 			}
-			// Headings are semantic breaks (e.g. ingredient group names on
-			// recipe sites); a blank line lets the text parser treat them as
-			// section headers.
-			if len(tag) == 2 && tag[0] == 'h' && tag[1] >= '1' && tag[1] <= '6' {
+			if blockTags[tag] {
 				sb.WriteString("\n")
 			}
 			return
@@ -373,34 +376,51 @@ func htmlToText(body []byte) string {
 	return strings.TrimSpace(text)
 }
 
+func isHeadingTag(tag string) bool {
+	return len(tag) == 2 && tag[0] == 'h' && tag[1] >= '1' && tag[1] <= '6'
+}
+
 // backfillIngredientSections copies section labels from ingredients found by
 // the text heuristics (which can see group headings in the page HTML) onto
 // JSON-LD ingredients, which schema.org gives as a flat list with no groups.
-// Matching walks both lists in order by name, so repeated ingredients (e.g.
-// sugar in both the cake and the frosting) pick up the right section.
+//
+// Each name is matched to its own queue of positions in source, so repeated
+// ingredients (sugar in both the cake and the frosting) take their sections
+// in order, an out-of-order item doesn't affect the others, and the work is
+// linear even for hostile pages. Sections are only copied when at least half
+// of the target names were found, so an unrelated list elsewhere on the page
+// can't assign them.
 func backfillIngredientSections(target, source []ParsedIngredient) {
 	hasSections := false
-	for _, s := range source {
+	positions := make(map[string][]int, len(source))
+	for j, s := range source {
 		if s.Section != "" {
 			hasSections = true
-			break
 		}
+		key := strings.ToLower(strings.TrimSpace(s.Name))
+		positions[key] = append(positions[key], j)
 	}
 	if !hasSections {
 		return
 	}
-	cursor := 0
+
+	matched := make([]int, len(target))
+	found := 0
 	for i := range target {
-		if target[i].Section != "" {
-			continue
+		matched[i] = -1
+		key := strings.ToLower(strings.TrimSpace(target[i].Name))
+		if q := positions[key]; len(q) > 0 {
+			matched[i] = q[0]
+			positions[key] = q[1:]
+			found++
 		}
-		name := strings.ToLower(strings.TrimSpace(target[i].Name))
-		for j := cursor; j < len(source); j++ {
-			if strings.ToLower(strings.TrimSpace(source[j].Name)) == name {
-				target[i].Section = source[j].Section
-				cursor = j + 1
-				break
-			}
+	}
+	if found*2 < len(target) {
+		return
+	}
+	for i, j := range matched {
+		if j >= 0 && target[i].Section == "" {
+			target[i].Section = source[j].Section
 		}
 	}
 }
