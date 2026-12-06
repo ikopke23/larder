@@ -195,6 +195,7 @@ func mapJSONLD(data map[string]any, rawHTML []byte) *ParsedRecipe {
 
 	// Backfill missing fields from text heuristics
 	textResult := Parse(htmlToText(rawHTML))
+	backfillIngredientSections(result.Ingredients, textResult.Ingredients)
 	if result.Name == "" {
 		result.Name = textResult.Name
 		if result.Name == "" {
@@ -345,6 +346,12 @@ func htmlToText(body []byte) string {
 			if blockTags[tag] {
 				sb.WriteString("\n")
 			}
+			// Headings are semantic breaks (e.g. ingredient group names on
+			// recipe sites); a blank line lets the text parser treat them as
+			// section headers.
+			if len(tag) == 2 && tag[0] == 'h' && tag[1] >= '1' && tag[1] <= '6' {
+				sb.WriteString("\n")
+			}
 			return
 		}
 		if n.Type == html.TextNode && !skip {
@@ -364,4 +371,36 @@ func htmlToText(body []byte) string {
 	multiBlank := regexp.MustCompile(`\n{3,}`)
 	text = multiBlank.ReplaceAllString(text, "\n\n")
 	return strings.TrimSpace(text)
+}
+
+// backfillIngredientSections copies section labels from ingredients found by
+// the text heuristics (which can see group headings in the page HTML) onto
+// JSON-LD ingredients, which schema.org gives as a flat list with no groups.
+// Matching walks both lists in order by name, so repeated ingredients (e.g.
+// sugar in both the cake and the frosting) pick up the right section.
+func backfillIngredientSections(target, source []ParsedIngredient) {
+	hasSections := false
+	for _, s := range source {
+		if s.Section != "" {
+			hasSections = true
+			break
+		}
+	}
+	if !hasSections {
+		return
+	}
+	cursor := 0
+	for i := range target {
+		if target[i].Section != "" {
+			continue
+		}
+		name := strings.ToLower(strings.TrimSpace(target[i].Name))
+		for j := cursor; j < len(source); j++ {
+			if strings.ToLower(strings.TrimSpace(source[j].Name)) == name {
+				target[i].Section = source[j].Section
+				cursor = j + 1
+				break
+			}
+		}
+	}
 }

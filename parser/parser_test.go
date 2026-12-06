@@ -362,3 +362,86 @@ Instructions:
 		}
 	}
 }
+
+func sectionCounts(ings []ParsedIngredient) map[string]int {
+	m := map[string]int{}
+	for _, ing := range ings {
+		m[ing.Section]++
+	}
+	return m
+}
+
+func TestParseIngredients_SectionHeaderFormats(t *testing.T) {
+	cases := map[string]string{
+		"markdown":     "Pie\n\n## Ingredients\n\n### Crust\n2 cups flour\n1 cup butter\n\n### Filling\n4 apples\n1 cup sugar\n",
+		"bold":         "Pie\n\nIngredients\n**Crust**\n2 cups flour\n1 cup butter\n**Filling:**\n4 apples\n1 cup sugar\n",
+		"for-no-colon": "Pie\n\nIngredients\nFor the crust\n2 cups flour\n1 cup butter\nFor the filling\n4 apples\n1 cup sugar\n",
+		"bare-title":   "Pie\n\nIngredients\n\nCrust\n2 cups flour\n1 cup butter\n\nFilling\n4 apples\n1 cup sugar\n",
+	}
+	for name, text := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := Parse(text)
+			c := sectionCounts(r.Ingredients)
+			crust, filling := "Crust", "Filling"
+			if name == "for-no-colon" {
+				crust, filling = "For the crust", "For the filling"
+			}
+			if c[crust] != 2 || c[filling] != 2 {
+				t.Errorf("sections = %v, want 2 in %q and 2 in %q", c, crust, filling)
+			}
+		})
+	}
+}
+
+func TestParseIngredients_SectionBeforeFirstIngredient(t *testing.T) {
+	// No explicit "Ingredients" header: the first group header precedes the list.
+	text := "Cake\n\nFor the batter:\n2 cups flour\n1 cup sugar\n\nFor the frosting:\n1 cup butter\n"
+	c := sectionCounts(Parse(text).Ingredients)
+	if c["For the batter"] != 2 || c["For the frosting"] != 1 {
+		t.Errorf("sections = %v", c)
+	}
+}
+
+func TestParseIngredients_UnquantifiedLineNotHeader(t *testing.T) {
+	// "Salt" mid-list (no blank line before) must not start a new section.
+	text := "Soup\n\nIngredients\n2 cups stock\nSalt\n1 onion\n"
+	c := sectionCounts(Parse(text).Ingredients)
+	if c[""] != 2 || len(c) != 1 {
+		t.Errorf("sections = %v, want all ingredients unsectioned", c)
+	}
+}
+
+func TestParseIngredients_TitleNotSection(t *testing.T) {
+	text := "# Apple Pie\n\n2 cups flour\n4 apples\n"
+	r := Parse(text)
+	if r.Name != "Apple Pie" {
+		t.Errorf("name = %q", r.Name)
+	}
+	if c := sectionCounts(r.Ingredients); c[""] != 2 {
+		t.Errorf("sections = %v, want title not used as section", c)
+	}
+}
+
+func TestBackfillIngredientSections(t *testing.T) {
+	target := []ParsedIngredient{{Name: "flour"}, {Name: "sugar"}, {Name: "butter"}, {Name: "sugar"}}
+	source := []ParsedIngredient{
+		{Name: "flour", Section: "Cake"}, {Name: "sugar", Section: "Cake"},
+		{Name: "butter", Section: "Frosting"}, {Name: "Sugar", Section: "Frosting"},
+	}
+	backfillIngredientSections(target, source)
+	want := []string{"Cake", "Cake", "Frosting", "Frosting"}
+	for i, w := range want {
+		if target[i].Section != w {
+			t.Errorf("target[%d].Section = %q, want %q", i, target[i].Section, w)
+		}
+	}
+}
+
+func TestHTMLGroupHeadingsBecomeSections(t *testing.T) {
+	page := `<html><body><h1>Apple Pie</h1><div class="wprm-recipe-ingredient-group"><h4>Crust</h4><ul><li>2 cups flour</li><li>1 cup butter</li></ul></div>` +
+		`<div class="wprm-recipe-ingredient-group"><h4>Filling</h4><ul><li>4 apples</li><li>1 cup sugar</li></ul></div></body></html>`
+	c := sectionCounts(Parse(htmlToText([]byte(page))).Ingredients)
+	if c["Crust"] != 2 || c["Filling"] != 2 {
+		t.Errorf("sections = %v", c)
+	}
+}

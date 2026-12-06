@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // fractionMap maps Unicode vulgar fraction runes to their decimal values.
@@ -66,6 +67,10 @@ var (
 	metaTotalRe     = regexp.MustCompile(`(?i)total(?:\s*time)?\s*:?\s*(\d+)\s*(min(?:utes?)?|hr?s?|hours?)`)
 	metaServingsRe  = regexp.MustCompile(`(?i)(?:serves?|makes?|yields?|portions?)\s*:?\s*(\d+)`)
 	parenAltRe      = regexp.MustCompile(`\([^)]{0,30}\)`)
+	mdHeadingRe     = regexp.MustCompile(`^#{1,6}\s+`)
+	emphasisWrapRe  = regexp.MustCompile(`^(\*\*|__|\*|_)(.+?)(\*\*|__|\*|_)(:?)$`)
+	forHeaderRe     = regexp.MustCompile(`(?i)^for\s+(?:the\s+|a\s+|an\s+)?\S`)
+	hasDigitRe      = regexp.MustCompile(`\d`)
 )
 
 func init() {
@@ -108,7 +113,7 @@ func Parse(text string) *ParsedRecipe {
 		result.Warnings = append(result.Warnings, "Could not detect servings — defaulted to 1.")
 	}
 
-	ings, secs := parseBlocks(lines)
+	ings, secs := parseBlocks(lines, result.Name)
 	if ings != nil {
 		result.Ingredients = ings
 	}
@@ -273,24 +278,101 @@ func extractStepText(line string) string {
 	return strings.TrimSpace(re.ReplaceAllString(line, ""))
 }
 
+// stripDecoration removes markdown heading markers and bold/italic wrapping
+// from a line, e.g. "## For the sauce" or "**Dough:**". It reports whether any
+// decoration was present, which is itself a strong signal of a header.
+func stripDecoration(line string) (string, bool) {
+	s := strings.TrimSpace(line)
+	decorated := false
+	if loc := mdHeadingRe.FindStringIndex(s); loc != nil {
+		s = strings.TrimSpace(s[loc[1]:])
+		s = strings.TrimSpace(strings.TrimRight(s, "#"))
+		decorated = true
+	}
+	if m := emphasisWrapRe.FindStringSubmatch(s); m != nil && m[1] == m[3] {
+		s = strings.TrimSpace(m[2]) + m[4]
+		decorated = true
+	}
+	return s, decorated
+}
+
+// nextNonEmpty returns the index of the next non-blank line after i, or -1.
+func nextNonEmpty(lines []string, i int) int {
+	for j := i + 1; j < len(lines); j++ {
+		if strings.TrimSpace(lines[j]) != "" {
+			return j
+		}
+	}
+	return -1
+}
+
 // isSectionHeader returns (headerText, true) if line looks like a section header.
+// It only uses the line itself; see detectSectionHeader for context-aware checks.
 func isSectionHeader(line string) (string, bool) {
-	trimmed := strings.TrimSpace(line)
-	if !sectionHeaderRe.MatchString(trimmed) {
+	cleaned, decorated := stripDecoration(line)
+	if cleaned == "" || looksLikeIngredient(cleaned) || numberedStepRe.MatchString(cleaned) {
 		return "", false
 	}
-	if numberedStepRe.MatchString(trimmed) {
+	text := strings.TrimSpace(strings.TrimSuffix(cleaned, ":"))
+	if text == "" {
 		return "", false
 	}
-	// Strip trailing colon
-	text := strings.TrimSuffix(trimmed, ":")
-	text = strings.TrimSpace(text)
-	return text, true
+
+	// "For the sauce:" / "Topping:"
+	if sectionHeaderRe.MatchString(cleaned) {
+		return text, true
+	}
+	// "## Sauce" / "**Dough**"
+	if decorated && len(text) <= 70 && !strings.ContainsAny(text[len(text)-1:], ".!?,;") {
+		return text, true
+	}
+	// "For the sauce" without a colon — short, and not a sentence.
+	if forHeaderRe.MatchString(text) && len(strings.Fields(text)) <= 6 &&
+		!strings.ContainsAny(text, ".!?,;") {
+		return text, true
+	}
+	return "", false
+}
+
+// detectSectionHeader extends isSectionHeader with a contextual rule for bare
+// titles like "Sauce" or "Crust": a short, capitalised, digit-free line that
+// follows a blank line and is immediately followed by content of the expected
+// kind (an ingredient line, or a step line when in the steps block). The
+// blank-line requirement keeps unquantified ingredients such as "Salt" in the
+// middle of a list from being mistaken for headers.
+func detectSectionHeader(lines []string, i int, expectSteps bool) (string, bool) {
+	if text, ok := isSectionHeader(lines[i]); ok {
+		return text, true
+	}
+	text := strings.TrimSpace(lines[i])
+	if text == "" || len(text) > 40 || len(strings.Fields(text)) > 5 || hasDigitRe.MatchString(text) {
+		return "", false
+	}
+	first := []rune(text)[0]
+	if !unicode.IsUpper(first) || strings.ContainsAny(text[len(text)-1:], ".!?,;") {
+		return "", false
+	}
+	if i > 0 && strings.TrimSpace(lines[i-1]) != "" {
+		return "", false
+	}
+	next := nextNonEmpty(lines, i)
+	if next < 0 {
+		return "", false
+	}
+	if expectSteps {
+		if looksLikeStep(lines[next]) {
+			return text, true
+		}
+	} else if looksLikeIngredient(lines[next]) {
+		return text, true
+	}
+	return "", false
 }
 
 // parseBlocks runs the main state-machine over lines and extracts
-// ingredients and step sections.
-func parseBlocks(lines []string) ([]ParsedIngredient, []ParsedSection) {
+// ingredients and step sections. name is the detected recipe title, which is
+// never treated as a section header.
+func parseBlocks(lines []string, name string) ([]ParsedIngredient, []ParsedSection) {
 	const (
 		statePreamble    = "preamble"
 		stateIngredients = "ingredients"
@@ -300,6 +382,9 @@ func parseBlocks(lines []string) ([]ParsedIngredient, []ParsedSection) {
 
 	state := statePreamble
 	ingSection := ""
+	// A header seen before any ingredients (and before an explicit
+	// "Ingredients" header), held until we know ingredients follow it.
+	pendingIngSection := ""
 	stepSectionTitle := ""
 	var ingredients []ParsedIngredient
 	var sections []ParsedSection
@@ -317,32 +402,36 @@ func parseBlocks(lines []string) ([]ParsedIngredient, []ParsedSection) {
 		}
 	}
 
-	for _, rawLine := range lines {
+	for i, rawLine := range lines {
 		line := strings.TrimSpace(rawLine)
 
 		if line == "" {
 			continue
 		}
 
-		// Check for explicit major headers first
-		if ingHeaderRe.MatchString(line) {
+		// Check for explicit major headers first (also in "## Ingredients" form)
+		major, _ := stripDecoration(line)
+		if ingHeaderRe.MatchString(major) {
 			flushSteps()
 			state = stateIngredients
 			ingSection = ""
 			continue
 		}
-		if dirHeaderRe.MatchString(line) {
+		if dirHeaderRe.MatchString(major) {
 			flushSteps()
 			state = stateSteps
 			stepSectionTitle = ""
 			continue
 		}
-		if equipHeaderRe.MatchString(line) {
+		if equipHeaderRe.MatchString(major) {
 			state = stateEquipment
 			continue
 		}
 
-		headerText, isHeader := isSectionHeader(line)
+		headerText, isHeader := detectSectionHeader(lines, i, state == stateSteps)
+		if isHeader && name != "" && strings.EqualFold(headerText, name) {
+			isHeader = false
+		}
 
 		switch state {
 		case stateIngredients:
@@ -374,14 +463,19 @@ func parseBlocks(lines []string) ([]ParsedIngredient, []ParsedSection) {
 		case stateEquipment:
 			// Equipment items are just consumed here (detectEquipment handles them separately)
 			if isHeader {
-				// End of equipment block if new major section starts
+				// End of equipment block; the header may introduce ingredients
 				state = statePreamble
+				if len(ingredients) == 0 {
+					pendingIngSection = headerText
+				}
 			}
 
 		default: // preamble / unknown
 			if looksLikeIngredient(line) {
 				state = stateIngredients
-				if ing, ok := parseIngredientLine(line, ""); ok {
+				ingSection = pendingIngSection
+				pendingIngSection = ""
+				if ing, ok := parseIngredientLine(line, ingSection); ok {
 					ingredients = append(ingredients, ing)
 				}
 			} else if looksLikeStep(line) {
@@ -392,6 +486,11 @@ func parseBlocks(lines []string) ([]ParsedIngredient, []ParsedSection) {
 				flushSteps()
 				state = stateSteps
 				stepSectionTitle = headerText
+			} else if isHeader {
+				pendingIngSection = headerText
+			} else {
+				// Intervening prose (description, notes) — the header wasn't for ingredients
+				pendingIngSection = ""
 			}
 		}
 	}
@@ -420,10 +519,11 @@ func detectName(lines []string) (string, bool) {
 			continue
 		}
 		// Skip major headers
-		if ingHeaderRe.MatchString(line) || dirHeaderRe.MatchString(line) {
+		cleaned, _ := stripDecoration(line)
+		if ingHeaderRe.MatchString(cleaned) || dirHeaderRe.MatchString(cleaned) {
 			continue
 		}
-		return line, true
+		return strings.TrimSpace(strings.TrimSuffix(cleaned, ":")), true
 	}
 	return "", false
 }
