@@ -507,7 +507,8 @@ func TestParseIngredients_UnquantifiedLineNotHeader(t *testing.T) {
 	// "Salt" mid-list (no blank line before) must not start a new section.
 	text := "Soup\n\nIngredients\n2 cups stock\nSalt\n1 onion\n"
 	c := sectionCounts(Parse(text).Ingredients)
-	if c[""] != 2 || len(c) != 1 {
+	// 3, not 2: unquantified "Salt" is kept as an ingredient, just never a header.
+	if c[""] != 3 || len(c) != 1 {
 		t.Errorf("sections = %v, want all ingredients unsectioned", c)
 	}
 }
@@ -613,5 +614,39 @@ func TestHTMLGroupHeadingsBecomeSections(t *testing.T) {
 	c := sectionCounts(Parse(htmlToText([]byte(page))).Ingredients)
 	if c["Crust"] != 2 || c["Filling"] != 2 {
 		t.Errorf("sections = %v", c)
+	}
+}
+
+// Ingredients with no quantity used to be dropped on import ("fresh basil"
+// vanished from a pasted recipe). Inside an Ingredients block they are kept as
+// name-only ingredients. Notes and prose are still skipped.
+func TestParseIngredients_Unquantified(t *testing.T) {
+	text := "Tomato Soup\n\nIngredients\nFor the soup:\n2 tbsp olive oil\nSalt and pepper, to taste\n" +
+		"For the garnish:\n2 tbsp cream\nfresh basil\n*optional*\nNote: use low sodium stock\n" +
+		"Any good canned tomatoes will work fine here, even the cheap ones\nServe it hot.\n\n" +
+		"Instructions\n1. Heat the oil and soften the onion.\n"
+	got := Parse(text).Ingredients
+
+	type want struct{ name, section string }
+	wants := []want{
+		{"olive oil", "For the soup"},
+		{"Salt and pepper, to taste", "For the soup"},
+		{"cream", "For the garnish"},
+		{"fresh basil", "For the garnish"},
+	}
+	if len(got) != len(wants) {
+		names := make([]string, len(got))
+		for i, g := range got {
+			names[i] = g.Name
+		}
+		t.Fatalf("got %d ingredients %q, want %d", len(got), names, len(wants))
+	}
+	for i, w := range wants {
+		if got[i].Name != w.name || got[i].Section != w.section {
+			t.Errorf("ingredient %d = {%q, %q}, want {%q, %q}", i, got[i].Name, got[i].Section, w.name, w.section)
+		}
+	}
+	if got[3].Quantity != 0 || got[3].Unit != "" {
+		t.Errorf("fresh basil: quantity %v unit %q, want 0 and empty", got[3].Quantity, got[3].Unit)
 	}
 }

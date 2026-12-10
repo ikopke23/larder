@@ -239,6 +239,40 @@ func parseIngredientLine(rawLine, section string) (ParsedIngredient, bool) {
 	}, true
 }
 
+// maxUnquantifiedWords caps how long a quantity-less line can be and still
+// count as an ingredient ("fresh basil", "salt and pepper, to taste"). Longer
+// lines are almost always notes or prose.
+const maxUnquantifiedWords = 6
+
+// parseUnquantifiedIngredient accepts a short line with no leading quantity as
+// a name-only ingredient. It is only used inside an explicit ingredients block,
+// where such lines are real ingredients, not prose. Without it,
+// "fresh basil" or "salt, to taste" were silently dropped on import.
+// Decorated lines (*optional*, **Note**) and anything that reads like a note
+// or a sentence are skipped.
+func parseUnquantifiedIngredient(rawLine, section string) (ParsedIngredient, bool) {
+	// Check emphasis before stripping list bullets: "*optional*" would otherwise
+	// lose its leading "*" as a bullet and come through as "optional*".
+	raw := strings.TrimSpace(rawLine)
+	if _, decorated := stripDecoration(raw); decorated || strings.HasSuffix(raw, "*") || strings.HasSuffix(raw, "_") {
+		return ParsedIngredient{}, false
+	}
+	line := strings.TrimSpace(listPrefixRe.ReplaceAllString(raw, ""))
+	if line == "" {
+		return ParsedIngredient{}, false
+	}
+	if strings.ContainsAny(line[:1], "*_([") || strings.Contains(line, ":") ||
+		strings.HasSuffix(line, ".") || looksLikeStep(line) {
+		return ParsedIngredient{}, false
+	}
+	name := strings.TrimSpace(parenAltRe.ReplaceAllString(line, ""))
+	name = strings.TrimSpace(strings.TrimRight(name, ",;"))
+	if name == "" || len(strings.Fields(name)) > maxUnquantifiedWords {
+		return ParsedIngredient{}, false
+	}
+	return ParsedIngredient{Name: name, Section: section}, true
+}
+
 // ParseMeasuredIngredient converts a separate measure + name pair — the shape
 // used by sources like TheMealDB, where "3/4 cup" and "soy sauce" arrive in
 // different fields — into a ParsedIngredient. It reuses the same quantity/unit
@@ -454,6 +488,12 @@ func parseBlocks(lines []string, name string) ([]ParsedIngredient, []ParsedSecti
 			}
 			if ing, ok := parseIngredientLine(line, ingSection); ok {
 				ingredients = append(ingredients, ing)
+			} else if len(ingredients) > 0 {
+				// Only once the list has started: a bare line at the very top
+				// ("Crust" vs "Olive oil") is ambiguous, so it is left alone.
+				if ing, ok := parseUnquantifiedIngredient(line, ingSection); ok {
+					ingredients = append(ingredients, ing)
+				}
 			}
 
 		case stateSteps:

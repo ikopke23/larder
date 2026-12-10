@@ -784,3 +784,66 @@ func TestListRecipesAuthorSeesPrivate(t *testing.T) {
 		}
 	}
 }
+
+// The feed renders the author handle and an ingredient summary straight from
+// the list response, so ListRecipes must fill both (it used to return
+// author_username "" and ingredients null).
+func TestListRecipesIncludesAuthorAndIngredients(t *testing.T) {
+	pool := newPool(t)
+	uid := createTestUser(t, pool)
+
+	var username string
+	if err := pool.QueryRow(context.Background(), "SELECT username FROM users WHERE uid = $1", uid).Scan(&username); err != nil {
+		t.Fatalf("setup username: %v", err)
+	}
+
+	r, err := CreateRecipe(pool, uid, "List Fields Dish", singleSection(), 0, 0, 1, 0, 0, 0, 0)
+	if err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM recipe WHERE rid = $1", r.RID)
+	})
+
+	names := []string{"listfieldsflour", "listfieldsegg"}
+	for pos, name := range names {
+		var iid string
+		err := pool.QueryRow(context.Background(),
+			`INSERT INTO ingredient (name) VALUES ($1) ON CONFLICT (name) DO UPDATE SET name=EXCLUDED.name RETURNING iid`,
+			name,
+		).Scan(&iid)
+		if err != nil {
+			t.Fatalf("setup ingredient: %v", err)
+		}
+		if err := AddIngredientToRecipe(pool, r.RID, iid, float64(pos+1), "cup", "", pos); err != nil {
+			t.Fatalf("AddIngredientToRecipe: %v", err)
+		}
+	}
+
+	for _, ings := range [][]string{nil, {"listfieldsegg"}} {
+		list, err := ListRecipes(pool, "List Fields", ings, "", uid)
+		if err != nil {
+			t.Fatalf("ListRecipes(%v): %v", ings, err)
+		}
+		var got *models.Recipe
+		for i := range list {
+			if list[i].RID == r.RID {
+				got = &list[i]
+			}
+		}
+		if got == nil {
+			t.Fatalf("ListRecipes(%v): recipe not found", ings)
+		}
+		if got.AuthorUsername != username {
+			t.Errorf("ListRecipes(%v): author_username = %q, want %q", ings, got.AuthorUsername, username)
+		}
+		if len(got.Ingredients) != len(names) {
+			t.Fatalf("ListRecipes(%v): got %d ingredients, want %d", ings, len(got.Ingredients), len(names))
+		}
+		for i, ing := range got.Ingredients {
+			if ing.Name != names[i] {
+				t.Errorf("ListRecipes(%v): ingredient[%d] = %q, want %q (position order)", ings, i, ing.Name, names[i])
+			}
+		}
+	}
+}

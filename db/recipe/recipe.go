@@ -44,14 +44,23 @@ const (
         JOIN equipment e ON re.eid = e.eid WHERE re.rid = $1`
 
 	sqlListRecipesSelect = `
-        SELECT DISTINCT r.rid, r.author_uid, r.name, r.prep_time, r.cook_time, r.servings,
+        SELECT DISTINCT r.rid, r.author_uid, COALESCE(u.username, '') AS author_username,
+            r.name, r.prep_time, r.cook_time, r.servings,
             r.story_id, r.disable_story, r.created_at,
             EXISTS(SELECT 1 FROM recipe_family rf2 JOIN family f2 ON rf2.fid = f2.fid
                    WHERE rf2.rid = r.rid AND f2.name = 'Public') AS is_public,
             r.calories, r.carbs, r.proteins, r.fats`
 
 	sqlListRecipesFrom = `
-        FROM recipe r`
+        FROM recipe r
+        LEFT JOIN users u ON u.uid = r.author_uid`
+
+	// Ingredients for a whole page of list results in one round trip.
+	sqlListRecipesIngredients = `
+        SELECT ri.rid, i.iid, i.name, ri.quantity, ri.unit, ri.ing_section, ri.position
+        FROM recipe_ingredient ri JOIN ingredient i ON ri.iid = i.iid
+        WHERE ri.rid = ANY($1::uuid[])
+        ORDER BY ri.rid, ri.position`
 
 	sqlListRecipesOrder = ` ORDER BY r.created_at DESC`
 
@@ -326,17 +335,55 @@ func ListRecipes(conn *pgxpool.Pool, nameFilter string, ingredientFilters []stri
 	for rows.Next() {
 		var r models.Recipe
 		if searching {
-			if err := rows.Scan(&r.RID, &r.AuthorUID, &r.Name, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt, &r.IsPublic, &r.Calories, &r.Carbs, &r.Proteins, &r.Fats, &r.MatchCount); err != nil {
+			if err := rows.Scan(&r.RID, &r.AuthorUID, &r.AuthorUsername, &r.Name, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt, &r.IsPublic, &r.Calories, &r.Carbs, &r.Proteins, &r.Fats, &r.MatchCount); err != nil {
 				return nil, err
 			}
 		} else {
-			if err := rows.Scan(&r.RID, &r.AuthorUID, &r.Name, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt, &r.IsPublic, &r.Calories, &r.Carbs, &r.Proteins, &r.Fats); err != nil {
+			if err := rows.Scan(&r.RID, &r.AuthorUID, &r.AuthorUsername, &r.Name, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt, &r.IsPublic, &r.Calories, &r.Carbs, &r.Proteins, &r.Fats); err != nil {
 				return nil, err
 			}
 		}
 		recipes = append(recipes, r)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list recipes: %w", err)
+	}
+	rows.Close()
+
+	if err := attachIngredients(conn, recipes); err != nil {
+		return nil, err
+	}
 	return recipes, nil
+}
+
+// attachIngredients fills Ingredients on each recipe, in position order, with
+// a single query for the whole slice.
+func attachIngredients(conn *pgxpool.Pool, recipes []models.Recipe) error {
+	if len(recipes) == 0 {
+		return nil
+	}
+	rids := make([]string, len(recipes))
+	byRID := make(map[string]*models.Recipe, len(recipes))
+	for i := range recipes {
+		rids[i] = recipes[i].RID
+		byRID[recipes[i].RID] = &recipes[i]
+	}
+	rows, err := conn.Query(context.Background(), sqlListRecipesIngredients, rids)
+	if err != nil {
+		return fmt.Errorf("list recipe ingredients: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var rid string
+		var ri models.RecipeIngredient
+		if err := rows.Scan(&rid, &ri.IID, &ri.Name, &ri.Quantity, &ri.Unit, &ri.Section, &ri.Position); err != nil {
+			return fmt.Errorf("scan recipe ingredient: %w", err)
+		}
+		if r := byRID[rid]; r != nil {
+			r.Ingredients = append(r.Ingredients, ri)
+		}
+	}
+	return rows.Err()
 }
 
 const sqlListRecipesByUser = `
