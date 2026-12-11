@@ -60,7 +60,9 @@ const (
 
 	sqlGetPublicFamily = `SELECT fid FROM family WHERE name = 'Public' LIMIT 1`
 
-	sqlInsertPublicFamily = `INSERT INTO family (name) VALUES ('Public') RETURNING fid`
+	sqlInsertPublicFamily = `INSERT INTO family (name, is_system) VALUES ('Public', TRUE) RETURNING fid`
+
+	sqlMarkFamilySystem = `UPDATE family SET is_system = TRUE WHERE fid = $1 AND NOT is_system`
 
 	sqlRemoveMember = `DELETE FROM user_in_family WHERE uid = $1 AND fid = $2`
 )
@@ -99,10 +101,17 @@ func AddMember(conn *pgxpool.Pool, familyID, userID string) error {
 	return err
 }
 
+// GetOrCreatePublicFamily returns the fid of the reserved Public family,
+// creating it if absent. It is the seeding path, so the lookup matches by name;
+// the family is marked is_system, including an existing row that predates the
+// flag.
 func GetOrCreatePublicFamily(conn *pgxpool.Pool) (string, error) {
 	var fid string
 	err := conn.QueryRow(context.Background(), sqlGetPublicFamily).Scan(&fid)
 	if err == nil {
+		if _, err := conn.Exec(context.Background(), sqlMarkFamilySystem, fid); err != nil {
+			return "", fmt.Errorf("mark public family system: %w", err)
+		}
 		return fid, nil
 	}
 	err = conn.QueryRow(context.Background(), sqlInsertPublicFamily).Scan(&fid)

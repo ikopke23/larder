@@ -8,6 +8,8 @@ type User struct {
 	Email        string    `json:"email"`
 	PasswordHash string    `json:"-"`
 	PasswordSalt string    `json:"-"`
+	IsAdmin      bool      `json:"is_admin"`
+	IsSystem     bool      `json:"is_system"`
 	CreatedAt    time.Time `json:"created_at"`
 }
 

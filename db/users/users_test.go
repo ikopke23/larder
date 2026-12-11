@@ -51,6 +51,17 @@ func TestCreateUser(t *testing.T) {
 	if user.CreatedAt.IsZero() {
 		t.Error("expected non-zero CreatedAt")
 	}
+
+	got, err := GetUserByUID(pool, user.UID)
+	if err != nil {
+		t.Fatalf("GetUserByUID: %v", err)
+	}
+	if got.IsAdmin {
+		t.Error("IsAdmin: got true, want false for a new user")
+	}
+	if got.IsSystem {
+		t.Error("IsSystem: got true, want false for a new user")
+	}
 }
 
 func TestGetUserByUsername(t *testing.T) {
@@ -105,6 +116,97 @@ func TestGetUserByUID(t *testing.T) {
 	}
 	if got.Email != email {
 		t.Errorf("Email: got %q, want %q", got.Email, email)
+	}
+	if got.IsAdmin || got.IsSystem {
+		t.Errorf("flags: got is_admin=%v is_system=%v, want both false", got.IsAdmin, got.IsSystem)
+	}
+
+	if _, err := pool.Exec(context.Background(),
+		"UPDATE users SET is_admin = TRUE, is_system = TRUE WHERE uid = $1", created.UID); err != nil {
+		t.Fatalf("set flags: %v", err)
+	}
+	got, err = GetUserByUID(pool, created.UID)
+	if err != nil {
+		t.Fatalf("GetUserByUID after setting flags: %v", err)
+	}
+	if !got.IsAdmin || !got.IsSystem {
+		t.Errorf("flags: got is_admin=%v is_system=%v, want both true", got.IsAdmin, got.IsSystem)
+	}
+}
+
+func TestGetOrCreateSystemUser(t *testing.T) {
+	pool := newPool(t)
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	username := "testsysuser_" + suffix
+	email := "testsys_" + suffix + "@example.com"
+
+	created, err := GetOrCreateSystemUser(pool, username, email)
+	if err != nil {
+		t.Fatalf("GetOrCreateSystemUser: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM users WHERE uid = $1", created.UID)
+	})
+	if !created.IsSystem {
+		t.Error("IsSystem on created user: got false, want true")
+	}
+	if created.IsAdmin {
+		t.Error("IsAdmin on created user: got true, want false")
+	}
+
+	got, err := GetUserByUID(pool, created.UID)
+	if err != nil {
+		t.Fatalf("GetUserByUID: %v", err)
+	}
+	if !got.IsSystem {
+		t.Error("stored is_system: got false, want true")
+	}
+
+	// Re-calling on an existing system user keeps the flag set.
+	again, err := GetOrCreateSystemUser(pool, username, email)
+	if err != nil {
+		t.Fatalf("GetOrCreateSystemUser (second call): %v", err)
+	}
+	if again.UID != created.UID {
+		t.Errorf("UID changed on second call: got %q, want %q", again.UID, created.UID)
+	}
+	if !again.IsSystem {
+		t.Error("IsSystem on second call: got false, want true")
+	}
+}
+
+func TestGetOrCreateSystemUserMarksExistingUser(t *testing.T) {
+	pool := newPool(t)
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	username := "testsysuser_" + suffix
+	email := "testsys_" + suffix + "@example.com"
+
+	// An account that predates the is_system flag.
+	existing, err := CreateUser(pool, username, email, "hash", "salt")
+	if err != nil {
+		t.Fatalf("setup CreateUser: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM users WHERE uid = $1", existing.UID)
+	})
+
+	u, err := GetOrCreateSystemUser(pool, username, email)
+	if err != nil {
+		t.Fatalf("GetOrCreateSystemUser: %v", err)
+	}
+	if u.UID != existing.UID {
+		t.Errorf("UID: got %q, want %q", u.UID, existing.UID)
+	}
+	if !u.IsSystem {
+		t.Error("IsSystem: got false, want true")
+	}
+
+	got, err := GetUserByUID(pool, existing.UID)
+	if err != nil {
+		t.Fatalf("GetUserByUID: %v", err)
+	}
+	if !got.IsSystem {
+		t.Error("stored is_system: got false, want true")
 	}
 }
 

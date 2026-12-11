@@ -20,12 +20,19 @@ const (
         VALUES ($1, $2, $3, $4)
         RETURNING uid, username, email, created_at`
 
+	sqlCreateSystemUser = `
+        INSERT INTO users (username, email, password_hash, password_salt, is_system)
+        VALUES ($1, $2, $3, $4, TRUE)
+        RETURNING uid, username, email, is_admin, is_system, created_at`
+
+	sqlMarkUserSystem = `UPDATE users SET is_system = TRUE WHERE uid = $1 AND NOT is_system`
+
 	sqlGetUserByUsername = `
         SELECT uid, username, email, password_hash, password_salt, created_at
         FROM users WHERE LOWER(username) = LOWER($1)`
 
 	sqlGetUserByUID = `
-        SELECT uid, username, email, created_at FROM users WHERE uid = $1`
+        SELECT uid, username, email, is_admin, is_system, created_at FROM users WHERE uid = $1`
 
 	sqlGetUsernameByUID = `SELECT username FROM users WHERE uid = $1`
 
@@ -79,13 +86,18 @@ func CreateUser(conn *pgxpool.Pool, username, email, passwordHash, passwordSalt 
 // GetOrCreateSystemUser returns the user with the given username, creating it
 // if absent. It is meant for non-human import accounts (e.g. the TheMealDB
 // bot): the account is seeded with a random, unrecoverable password so it can
-// own recipes but can never be logged into.
+// own recipes but can never be logged into. The account is marked is_system,
+// including an existing account that predates the flag.
 func GetOrCreateSystemUser(conn *pgxpool.Pool, username, email string) (*models.User, error) {
 	u, err := GetUserByUsername(conn, username)
 	if err == nil {
 		if !strings.EqualFold(u.Email, email) {
 			return nil, fmt.Errorf("system user %q exists but belongs to another account (email %q)", username, u.Email)
 		}
+		if _, err := conn.Exec(context.Background(), sqlMarkUserSystem, u.UID); err != nil {
+			return nil, fmt.Errorf("mark system user: %w", err)
+		}
+		u.IsSystem = true
 		return u, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -97,7 +109,14 @@ func GetOrCreateSystemUser(conn *pgxpool.Pool, username, email string) (*models.
 		return nil, fmt.Errorf("generate system user secret: %w", err)
 	}
 	secret := hex.EncodeToString(buf[:])
-	return CreateUser(conn, username, email, secret, secret)
+	user := &models.User{}
+	err = conn.QueryRow(context.Background(), sqlCreateSystemUser,
+		strings.ToLower(username), email, secret, secret,
+	).Scan(&user.UID, &user.Username, &user.Email, &user.IsAdmin, &user.IsSystem, &user.CreatedAt)
+	if err != nil {
+		return nil, fmt.Errorf("create system user: %w", err)
+	}
+	return user, nil
 }
 
 func GetUserByUsername(conn *pgxpool.Pool, username string) (*models.User, error) {
@@ -124,7 +143,7 @@ func GetUserByUID(conn *pgxpool.Pool, uid string) (*models.User, error) {
 	user := &models.User{}
 	err := conn.QueryRow(context.Background(), sqlGetUserByUID,
 		uid,
-	).Scan(&user.UID, &user.Username, &user.Email, &user.CreatedAt)
+	).Scan(&user.UID, &user.Username, &user.Email, &user.IsAdmin, &user.IsSystem, &user.CreatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("get user by uid: %w", err)
 	}

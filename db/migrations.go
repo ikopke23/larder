@@ -64,6 +64,7 @@ var migrations = []migrationDef{
 	{11, "add_password_reset_tokens", addPasswordResetTokensUp, addPasswordResetTokensDown},
 	{12, "lowercase_names", lowercaseNamesUp, lowercaseNamesDown},
 	{13, "add_recipe_source_external_id", addRecipeSourceExternalIDUp, addRecipeSourceExternalIDDown},
+	{14, "add_admin_and_system_flags", addAdminAndSystemFlagsUp, addAdminAndSystemFlagsDown},
 }
 
 // Migration 1 — create_initial_schema
@@ -507,6 +508,35 @@ BEGIN;
 DROP INDEX IF EXISTS idx_recipe_source_external;
 ALTER TABLE recipe DROP COLUMN IF EXISTS external_id;
 ALTER TABLE recipe DROP COLUMN IF EXISTS source;
+COMMIT;`
+}
+
+// Migration 14 — add_admin_and_system_flags
+//
+// Adds a site-wide admin role (users.is_admin) and explicit system markers
+// (users.is_system, family.is_system) so queries can exclude non-human import
+// accounts and the reserved Public family without matching on names. The
+// UPDATEs are a one-time seed and the only place usernames and family names
+// are used as system markers; an UPDATE that matches no rows is a no-op.
+
+func addAdminAndSystemFlagsUp() string {
+	return `
+BEGIN;
+ALTER TABLE users  ADD COLUMN IF NOT EXISTS is_admin  BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE users  ADD COLUMN IF NOT EXISTS is_system BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE family ADD COLUMN IF NOT EXISTS is_system BOOLEAN NOT NULL DEFAULT FALSE;
+UPDATE users  SET is_admin  = TRUE WHERE username = 'ian-kopke';
+UPDATE users  SET is_system = TRUE WHERE username = 'themealdb';
+UPDATE family SET is_system = TRUE WHERE name = 'Public';
+COMMIT;`
+}
+
+func addAdminAndSystemFlagsDown() string {
+	return `
+BEGIN;
+ALTER TABLE family DROP COLUMN IF EXISTS is_system;
+ALTER TABLE users  DROP COLUMN IF EXISTS is_system;
+ALTER TABLE users  DROP COLUMN IF EXISTS is_admin;
 COMMIT;`
 }
 

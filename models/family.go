@@ -5,6 +5,7 @@ import "time"
 type Family struct {
 	FID       string    `json:"fid"`
 	Name      string    `json:"name"`
+	IsSystem  bool      `json:"is_system"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
