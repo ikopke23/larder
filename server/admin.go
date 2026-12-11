@@ -76,8 +76,8 @@ func parsePaging(r *http.Request) (page, pageSize int, err error) {
 // pageOffset converts a 1-based page into a row offset, clamping instead of
 // overflowing for absurdly large pages (which then simply return no rows).
 func pageOffset(page, pageSize int) int {
-	if page-1 > math.MaxInt64/pageSize {
-		return math.MaxInt64
+	if page-1 > math.MaxInt/pageSize {
+		return math.MaxInt
 	}
 	return (page - 1) * pageSize
 }

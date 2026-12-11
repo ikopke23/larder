@@ -36,9 +36,11 @@ var frontendBaseURL string
 func Start(dbConn *pgxpool.Pool, port string, placeholderSID string) error {
 	conn = dbConn
 	placeholderStorySID = placeholderSID
+	// Required: admin access is decided from the token's uid, so a guessable
+	// secret would let anyone forge an admin token.
 	jwtSecret = os.Getenv("JWT_SECRET")
 	if jwtSecret == "" {
-		jwtSecret = "dev-secret"
+		return fmt.Errorf("JWT_SECRET environment variable is required")
 	}
 	resendAPIKey = os.Getenv("RESEND_API_KEY")
 	if resendAPIKey == "" {

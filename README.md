@@ -23,7 +23,7 @@ Migrations run automatically on startup.
 | Variable | Description | Default |
 |---|---|---|
 | `DATABASE_URL` | PostgreSQL connection string | required |
-| `JWT_SECRET` | HS256 signing secret | `"dev-secret"` |
+| `JWT_SECRET` | HS256 signing secret (admin access depends on it; use a long random value) | required |
 | `PORT` | Port to listen on | `8080` |
 
 Put these in a `.env` file in `larder/` — it is loaded automatically on startup (env vars already set in the shell take precedence).

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -173,6 +174,69 @@ func getMeIsAdmin(t *testing.T, srv *httptest.Server, token string) bool {
 	return v
 }
 
+// A correctly signed token whose uid matches no user, or is not a UUID at all
+// (so the admin lookup errors), must still look like an unknown route.
+func TestAdminRoutes_UnknownOrMalformedUIDLooksLikeUnknownRoute(t *testing.T) {
+	srv := setupAdminServer(t)
+	unknown := doGet(t, srv, "/definitely-not-a-route", "")
+
+	for _, c := range []struct{ name, uid string }{
+		{"unknown uid", "00000000-0000-4000-8000-000000000000"},
+		{"non-uuid uid", "not-a-uuid"},
+	} {
+		token, err := issueToken(c.uid, "ghost")
+		if err != nil {
+			t.Fatalf("%s: issue token: %v", c.name, err)
+		}
+		for _, path := range adminPaths {
+			got := doGet(t, srv, path, token)
+			if !sameResponse(got, unknown) {
+				t.Errorf("%s %s: response = %+v, want identical to unknown route %+v", c.name, path, got, unknown)
+			}
+		}
+	}
+}
+
+// PATCH /me returns the caller's current is_admin alongside the new name.
+func TestPatchMe_ReturnsIsAdmin(t *testing.T) {
+	srv := setupAdminServer(t)
+	_, username, token := createAdminTestUser(t, false)
+	if _, err := dbusers.SetAdmin(conn, username, true); err != nil {
+		t.Fatalf("SetAdmin grant: %v", err)
+	}
+
+	adminTestSeq++
+	newName := fmt.Sprintf("rn_%d_%d", time.Now().UnixNano(), adminTestSeq)
+	req, err := http.NewRequest(http.MethodPatch, srv.URL+"/me", strings.NewReader(`{"username":"`+newName+`"}`))
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("PATCH /me: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("PATCH /me status = %d, want 200 (body %q)", resp.StatusCode, b)
+	}
+	var body struct {
+		Username string `json:"username"`
+		IsAdmin  *bool  `json:"is_admin"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode PATCH /me: %v", err)
+	}
+	if body.Username != newName {
+		t.Errorf("username = %q, want %q", body.Username, newName)
+	}
+	if body.IsAdmin == nil || !*body.IsAdmin {
+		t.Errorf("is_admin = %v, want true", body.IsAdmin)
+	}
+}
+
 // T-C4: admin status is read from the database on every request, so a grant
 // or revoke takes effect for an already-issued token.
 func TestAdmin_GrantRevokeTakesEffectImmediately(t *testing.T) {
@@ -251,6 +315,14 @@ func TestAdmin_Paging(t *testing.T) {
 		if body.Page != 1 || body.PageSize != 50 {
 			t.Errorf("%s defaults page=%d page_size=%d, want 1 and 50", base, body.Page, body.PageSize)
 		}
+	}
+
+	// page_size is inclusive of the 200 maximum.
+	if got := doGet(t, srv, "/admin/users?page_size=200", adminToken); got.status != http.StatusOK {
+		t.Errorf("/admin/users?page_size=200 status = %d, want 200 (body %q)", got.status, got.body)
+	}
+	if got := doGet(t, srv, "/admin/users?page_size=201", adminToken); got.status != http.StatusBadRequest {
+		t.Errorf("/admin/users?page_size=201 status = %d, want 400", got.status)
 	}
 }
 

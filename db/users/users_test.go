@@ -257,6 +257,38 @@ func TestUpdateUsername(t *testing.T) {
 	}
 }
 
+func TestUpdateUsernameReturnsFlags(t *testing.T) {
+	pool := newPool(t)
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	created, err := CreateUser(pool, "testuser_"+suffix, "test_"+suffix+"@example.com", "hash", "salt")
+	if err != nil {
+		t.Fatalf("setup CreateUser: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM users WHERE uid = $1", created.UID)
+	})
+
+	updated, err := UpdateUsername(pool, created.UID, "flagsoff_"+suffix)
+	if err != nil {
+		t.Fatalf("UpdateUsername: %v", err)
+	}
+	if updated.IsAdmin || updated.IsSystem {
+		t.Errorf("flags: got is_admin=%v is_system=%v, want both false", updated.IsAdmin, updated.IsSystem)
+	}
+
+	if _, err := pool.Exec(context.Background(),
+		"UPDATE users SET is_admin = TRUE, is_system = TRUE WHERE uid = $1", created.UID); err != nil {
+		t.Fatalf("set flags: %v", err)
+	}
+	updated, err = UpdateUsername(pool, created.UID, "flagson_"+suffix)
+	if err != nil {
+		t.Fatalf("UpdateUsername after setting flags: %v", err)
+	}
+	if !updated.IsAdmin || !updated.IsSystem {
+		t.Errorf("flags: got is_admin=%v is_system=%v, want both true", updated.IsAdmin, updated.IsSystem)
+	}
+}
+
 func createAdminTestUser(t *testing.T, pool *pgxpool.Pool, prefix string) *models.User {
 	t.Helper()
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())

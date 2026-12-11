@@ -161,6 +161,25 @@ func TestGetMetrics_WindowBoundary(t *testing.T) {
 	checkDelta(t, "user_recipes", before.UserRecipes, after.UserRecipes, want)
 }
 
+// Postgres applies a sign to each interval field separately, so both fields
+// need the minus: '-29 days -23 hours' is 29d23h ago, while '-29 days 23 hours'
+// would be only 28d1h ago and land well inside the window.
+func TestGetMetrics_WindowBoundary30d(t *testing.T) {
+	pool := newPool(t)
+	tx := newSnapshotTx(t, pool)
+
+	before := getMetrics(t, tx)
+	in := seedUser(t, tx, "-29 days -23 hours", false, false)
+	out := seedUser(t, tx, "-30 days -1 hour", false, false)
+	seedRecipe(t, tx, in, "-29 days -23 hours")
+	seedRecipe(t, tx, out, "-30 days -1 hour")
+	after := getMetrics(t, tx)
+
+	want := models.AdminWindowCounts{Total: 2, Last7d: 0, Last30d: 1}
+	checkDelta(t, "users", before.Users, after.Users, want)
+	checkDelta(t, "user_recipes", before.UserRecipes, after.UserRecipes, want)
+}
+
 func TestGetMetrics_NoErrorNoNegatives(t *testing.T) {
 	pool := newPool(t)
 	m, err := GetMetrics(pool)
