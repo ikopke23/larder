@@ -375,6 +375,13 @@ func withOnlyAdmin(t *testing.T, pool *pgxpool.Pool, u *models.User, fn func(tx 
 		t.Fatalf("begin tx: %v", err)
 	}
 	defer tx.Rollback(ctx)
+	// Other test packages commit admins to the same database in parallel. An
+	// EXCLUSIVE lock makes their writes to users wait until this transaction
+	// rolls back, so the admin count can't change under the test (reads still
+	// proceed).
+	if _, err := tx.Exec(ctx, "LOCK TABLE users IN EXCLUSIVE MODE"); err != nil {
+		t.Fatalf("lock users: %v", err)
+	}
 	if _, err := tx.Exec(ctx, "UPDATE users SET is_admin = (uid = $1) WHERE is_admin OR uid = $1", u.UID); err != nil {
 		t.Fatalf("seed single admin: %v", err)
 	}
