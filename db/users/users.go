@@ -70,6 +70,25 @@ const (
 
 	sqlDeleteExpiredResetTokens = `
         DELETE FROM password_reset_token WHERE expires_at < NOW()`
+
+	sqlGetAdminFlagsByUsername = `
+        SELECT uid, is_admin, is_system FROM users WHERE LOWER(username) = LOWER($1)`
+
+	sqlLockAdmins = `SELECT uid FROM users WHERE is_admin FOR UPDATE`
+
+	sqlSetAdmin = `UPDATE users SET is_admin = $2 WHERE uid = $1`
+
+	sqlListAdmins = `
+        SELECT uid, username, created_at FROM users WHERE is_admin ORDER BY username`
+)
+
+var (
+	// ErrUserNotFound is returned when no user matches the given username.
+	ErrUserNotFound = errors.New("user not found")
+	// ErrSystemUser is returned when trying to grant admin to a system account.
+	ErrSystemUser = errors.New("system accounts cannot be admins")
+	// ErrLastAdmin is returned when revoking admin would leave no admins.
+	ErrLastAdmin = errors.New("cannot revoke the last admin")
 )
 
 func CreateUser(conn *pgxpool.Pool, username, email, passwordHash, passwordSalt string) (*models.User, error) {
@@ -292,4 +311,103 @@ func DeleteExpiredResetTokens(conn *pgxpool.Pool) error {
 		return fmt.Errorf("delete expired reset tokens: %w", err)
 	}
 	return nil
+}
+
+// SetAdmin sets the is_admin flag for the user with the given username
+// (case-insensitive) in its own transaction. changed is false when the flag
+// already had the requested value. It returns ErrUserNotFound, ErrSystemUser
+// (granting to a system account) or ErrLastAdmin (revoking the only admin).
+func SetAdmin(conn *pgxpool.Pool, username string, admin bool) (bool, error) {
+	ctx := context.Background()
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	changed, err := SetAdminTx(tx, username, admin)
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("commit set admin: %w", err)
+	}
+	return changed, nil
+}
+
+// SetAdminTx is SetAdmin inside a caller-owned transaction. The caller is
+// responsible for committing or rolling back tx.
+func SetAdminTx(tx pgx.Tx, username string, admin bool) (bool, error) {
+	ctx := context.Background()
+	var uid string
+	var isAdmin, isSystem bool
+	err := tx.QueryRow(ctx, sqlGetAdminFlagsByUsername, username).Scan(&uid, &isAdmin, &isSystem)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrUserNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("get user admin flags: %w", err)
+	}
+
+	if admin && isSystem {
+		return false, ErrSystemUser
+	}
+	if isAdmin == admin {
+		return false, nil
+	}
+	if !admin {
+		// Lock every admin row so concurrent revokes serialize on the count.
+		count, err := countLockedAdmins(tx)
+		if err != nil {
+			return false, err
+		}
+		if count <= 1 {
+			return false, ErrLastAdmin
+		}
+	}
+
+	if _, err := tx.Exec(ctx, sqlSetAdmin, uid, admin); err != nil {
+		return false, fmt.Errorf("set admin: %w", err)
+	}
+	return true, nil
+}
+
+func countLockedAdmins(tx pgx.Tx) (int, error) {
+	rows, err := tx.Query(context.Background(), sqlLockAdmins)
+	if err != nil {
+		return 0, fmt.Errorf("lock admins: %w", err)
+	}
+	defer rows.Close()
+	count := 0
+	for rows.Next() {
+		count++
+	}
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("lock admins: %w", err)
+	}
+	return count, nil
+}
+
+// ListAdmins returns uid, username and created_at of every admin, ordered by
+// username.
+func ListAdmins(conn *pgxpool.Pool) ([]models.User, error) {
+	rows, err := conn.Query(context.Background(), sqlListAdmins)
+	if err != nil {
+		return nil, fmt.Errorf("list admins: %w", err)
+	}
+	defer rows.Close()
+
+	var admins []models.User
+	for rows.Next() {
+		var u models.User
+		if err := rows.Scan(&u.UID, &u.Username, &u.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan admin: %w", err)
+		}
+		u.IsAdmin = true
+		admins = append(admins, u)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list admins: %w", err)
+	}
+	return admins, nil
 }

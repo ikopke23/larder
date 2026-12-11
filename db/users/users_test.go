@@ -2,11 +2,15 @@ package users
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/ikopke23/larder/models"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
 )
@@ -250,5 +254,207 @@ func TestUpdateUsername(t *testing.T) {
 	_, err = UpdateUsername(pool, other.UID, newUsername)
 	if err == nil {
 		t.Fatal("expected error on duplicate username, got nil")
+	}
+}
+
+func createAdminTestUser(t *testing.T, pool *pgxpool.Pool, prefix string) *models.User {
+	t.Helper()
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	u, err := CreateUser(pool, prefix+"_"+suffix, prefix+"_"+suffix+"@example.com", "hash", "salt")
+	if err != nil {
+		t.Fatalf("setup CreateUser: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM users WHERE uid = $1", u.UID)
+	})
+	return u
+}
+
+func isAdmin(t *testing.T, pool *pgxpool.Pool, uid string) bool {
+	t.Helper()
+	u, err := GetUserByUID(pool, uid)
+	if err != nil {
+		t.Fatalf("GetUserByUID: %v", err)
+	}
+	return u.IsAdmin
+}
+
+func TestSetAdminGrantRevoke(t *testing.T) {
+	pool := newPool(t)
+	a := createAdminTestUser(t, pool, "testadmin_a")
+	b := createAdminTestUser(t, pool, "testadmin_b")
+
+	// Grant both so revoking one never hits the last-admin guard.
+	for _, u := range []*models.User{a, b} {
+		changed, err := SetAdmin(pool, strings.ToUpper(u.Username), true)
+		if err != nil {
+			t.Fatalf("SetAdmin grant %s: %v", u.Username, err)
+		}
+		if !changed {
+			t.Errorf("SetAdmin grant %s: changed = false, want true", u.Username)
+		}
+		if !isAdmin(t, pool, u.UID) {
+			t.Errorf("%s: is_admin = false after grant", u.Username)
+		}
+	}
+
+	changed, err := SetAdmin(pool, a.Username, false)
+	if err != nil {
+		t.Fatalf("SetAdmin revoke: %v", err)
+	}
+	if !changed {
+		t.Error("SetAdmin revoke: changed = false, want true")
+	}
+	if isAdmin(t, pool, a.UID) {
+		t.Error("is_admin = true after revoke")
+	}
+}
+
+func TestSetAdminNoOp(t *testing.T) {
+	pool := newPool(t)
+	u := createAdminTestUser(t, pool, "testadmin_noop")
+
+	changed, err := SetAdmin(pool, u.Username, false)
+	if err != nil {
+		t.Fatalf("SetAdmin revoke non-admin: %v", err)
+	}
+	if changed {
+		t.Error("revoke non-admin: changed = true, want false")
+	}
+
+	if _, err := SetAdmin(pool, u.Username, true); err != nil {
+		t.Fatalf("SetAdmin grant: %v", err)
+	}
+	changed, err = SetAdmin(pool, u.Username, true)
+	if err != nil {
+		t.Fatalf("SetAdmin grant existing admin: %v", err)
+	}
+	if changed {
+		t.Error("grant existing admin: changed = true, want false")
+	}
+}
+
+func TestSetAdminUnknownUser(t *testing.T) {
+	pool := newPool(t)
+	username := fmt.Sprintf("nosuchuser_%d", time.Now().UnixNano())
+	for _, admin := range []bool{true, false} {
+		_, err := SetAdmin(pool, username, admin)
+		if !errors.Is(err, ErrUserNotFound) {
+			t.Errorf("SetAdmin(%v): got err %v, want ErrUserNotFound", admin, err)
+		}
+	}
+}
+
+func TestSetAdminSystemUser(t *testing.T) {
+	pool := newPool(t)
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	sys, err := GetOrCreateSystemUser(pool, "testsysadmin_"+suffix, "testsysadmin_"+suffix+"@example.com")
+	if err != nil {
+		t.Fatalf("setup GetOrCreateSystemUser: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM users WHERE uid = $1", sys.UID)
+	})
+
+	_, err = SetAdmin(pool, sys.Username, true)
+	if !errors.Is(err, ErrSystemUser) {
+		t.Fatalf("SetAdmin grant system user: got err %v, want ErrSystemUser", err)
+	}
+	if isAdmin(t, pool, sys.UID) {
+		t.Error("system user became admin")
+	}
+}
+
+// withOnlyAdmin runs fn inside a transaction in which u is the only admin. The
+// transaction is rolled back afterwards, so the shared DB is left untouched.
+func withOnlyAdmin(t *testing.T, pool *pgxpool.Pool, u *models.User, fn func(tx pgx.Tx)) {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "UPDATE users SET is_admin = (uid = $1) WHERE is_admin OR uid = $1", u.UID); err != nil {
+		t.Fatalf("seed single admin: %v", err)
+	}
+	fn(tx)
+}
+
+func TestSetAdminLastAdmin(t *testing.T) {
+	pool := newPool(t)
+	u := createAdminTestUser(t, pool, "testadmin_last")
+
+	withOnlyAdmin(t, pool, u, func(tx pgx.Tx) {
+		_, err := SetAdminTx(tx, u.Username, false)
+		if !errors.Is(err, ErrLastAdmin) {
+			t.Fatalf("revoke last admin: got err %v, want ErrLastAdmin", err)
+		}
+		var stillAdmin bool
+		if err := tx.QueryRow(context.Background(),
+			"SELECT is_admin FROM users WHERE uid = $1", u.UID).Scan(&stillAdmin); err != nil {
+			t.Fatalf("read is_admin: %v", err)
+		}
+		if !stillAdmin {
+			t.Error("last admin was revoked")
+		}
+	})
+}
+
+func TestSetAdminRevokeWithTwoAdmins(t *testing.T) {
+	pool := newPool(t)
+	a := createAdminTestUser(t, pool, "testadmin_two_a")
+	b := createAdminTestUser(t, pool, "testadmin_two_b")
+
+	withOnlyAdmin(t, pool, a, func(tx pgx.Tx) {
+		if _, err := SetAdminTx(tx, b.Username, true); err != nil {
+			t.Fatalf("grant second admin: %v", err)
+		}
+		changed, err := SetAdminTx(tx, a.Username, false)
+		if err != nil {
+			t.Fatalf("revoke with two admins: %v", err)
+		}
+		if !changed {
+			t.Error("revoke with two admins: changed = false, want true")
+		}
+		// b is now the only admin.
+		if _, err := SetAdminTx(tx, b.Username, false); !errors.Is(err, ErrLastAdmin) {
+			t.Errorf("revoke remaining admin: got err %v, want ErrLastAdmin", err)
+		}
+	})
+}
+
+func TestListAdmins(t *testing.T) {
+	pool := newPool(t)
+	u := createAdminTestUser(t, pool, "testadmin_list")
+	other := createAdminTestUser(t, pool, "testadmin_notlisted")
+
+	if _, err := SetAdmin(pool, u.Username, true); err != nil {
+		t.Fatalf("SetAdmin: %v", err)
+	}
+	admins, err := ListAdmins(pool)
+	if err != nil {
+		t.Fatalf("ListAdmins: %v", err)
+	}
+	var found *models.User
+	for i := range admins {
+		if admins[i].UID == other.UID {
+			t.Errorf("non-admin %s listed", other.Username)
+		}
+		if admins[i].UID == u.UID {
+			found = &admins[i]
+		}
+		if i > 0 && admins[i-1].Username > admins[i].Username {
+			t.Errorf("not ordered by username: %q before %q", admins[i-1].Username, admins[i].Username)
+		}
+	}
+	if found == nil {
+		t.Fatalf("granted user %s not in ListAdmins", u.Username)
+	}
+	if found.Username != u.Username {
+		t.Errorf("Username: got %q, want %q", found.Username, u.Username)
+	}
+	if found.CreatedAt.IsZero() {
+		t.Error("expected non-zero CreatedAt")
 	}
 }
