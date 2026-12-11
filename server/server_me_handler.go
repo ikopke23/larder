@@ -31,6 +31,7 @@ func handleGetMe(w http.ResponseWriter, r *http.Request) {
 		"uid":        user.UID,
 		"username":   user.Username,
 		"created_at": user.CreatedAt,
+		"is_admin":   user.IsAdmin,
 		"token":      token,
 	})
 }
@@ -69,6 +70,7 @@ func handlePatchMe(w http.ResponseWriter, r *http.Request) {
 		"uid":        user.UID,
 		"username":   user.Username,
 		"created_at": user.CreatedAt,
+		"is_admin":   user.IsAdmin,
 		"token":      token,
 	})
 }

@@ -36,7 +36,7 @@ const (
 
 	sqlGetUsernameByUID = `SELECT username FROM users WHERE uid = $1`
 
-	sqlUpdateUsername = `UPDATE users SET username = $2 WHERE uid = $1 RETURNING uid, username, created_at`
+	sqlUpdateUsername = `UPDATE users SET username = $2 WHERE uid = $1 RETURNING uid, username, is_admin, is_system, created_at`
 
 	sqlGetUserByEmail = `
         SELECT uid, username, email, password_hash, password_salt, created_at
@@ -77,6 +77,8 @@ const (
 	sqlLockAdmins = `SELECT uid FROM users WHERE is_admin FOR UPDATE`
 
 	sqlSetAdmin = `UPDATE users SET is_admin = $2 WHERE uid = $1`
+
+	sqlIsAdmin = `SELECT is_admin FROM users WHERE uid = $1`
 
 	sqlListAdmins = `
         SELECT uid, username, created_at FROM users WHERE is_admin ORDER BY username`
@@ -172,7 +174,7 @@ func GetUserByUID(conn *pgxpool.Pool, uid string) (*models.User, error) {
 func UpdateUsername(conn *pgxpool.Pool, uid, username string) (*models.User, error) {
 	user := &models.User{}
 	err := conn.QueryRow(context.Background(), sqlUpdateUsername, uid, strings.ToLower(username)).
-		Scan(&user.UID, &user.Username, &user.CreatedAt)
+		Scan(&user.UID, &user.Username, &user.IsAdmin, &user.IsSystem, &user.CreatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("update username: %w", err)
 	}
@@ -410,4 +412,18 @@ func ListAdmins(conn *pgxpool.Pool) ([]models.User, error) {
 		return nil, fmt.Errorf("list admins: %w", err)
 	}
 	return admins, nil
+}
+
+// IsAdmin reports whether the user with the given uid is a site admin. A uid
+// that matches no user is not an admin (false, nil).
+func IsAdmin(conn *pgxpool.Pool, uid string) (bool, error) {
+	var isAdmin bool
+	err := conn.QueryRow(context.Background(), sqlIsAdmin, uid).Scan(&isAdmin)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("is admin: %w", err)
+	}
+	return isAdmin, nil
 }

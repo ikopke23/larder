@@ -48,6 +48,15 @@ func Start(dbConn *pgxpool.Pool, port string, placeholderSID string) error {
 	if frontendBaseURL == "" {
 		return fmt.Errorf("FRONTEND_BASE_URL environment variable is required")
 	}
+
+	slog.Info("server started", "port", port)
+	return http.ListenAndServe(":"+port, newRouter())
+}
+
+// newRouter builds the HTTP router. It relies on the package globals set by
+// Start (conn, jwtSecret, ...) only at request time, so tests can construct it
+// after setting just the globals their routes need.
+func newRouter() http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(middleware.Logger)
@@ -125,8 +134,14 @@ func Start(dbConn *pgxpool.Pool, port string, placeholderSID string) error {
 	// Import
 	r.Post("/import", jwtMiddleware(handleImport))
 
-	slog.Info("server started", "port", port)
-	return http.ListenAndServe(":"+port, r)
+	// Admin (read-only; non-admins get the unknown-route 404)
+	// Registered for every method so a POST/PUT/DELETE gets the same 404
+	// instead of chi's 405, which would reveal that the route exists.
+	r.HandleFunc("/admin/metrics", adminOnly(handleAdminMetrics))
+	r.HandleFunc("/admin/users", adminOnly(handleAdminUsers))
+	r.HandleFunc("/admin/families", adminOnly(handleAdminFamilies))
+
+	return r
 }
 
 func corsMiddleware(next http.Handler) http.Handler {
