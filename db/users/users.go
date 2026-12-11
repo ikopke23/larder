@@ -106,15 +106,19 @@ const (
           AND (NOT $2::boolean OR EXISTS(
               SELECT 1 FROM recipe_family rf JOIN family f ON f.fid = rf.fid
               WHERE rf.rid = r.rid AND f.is_system))
-        ORDER BY ru.times_cooked DESC
+        ORDER BY ru.times_cooked DESC, r.rid
         LIMIT 1`
 
+	// $2 = publicOnly: count only ratings on public recipes.
 	sqlUserMostReviewedAuthor = `
         SELECT u.uid, u.username
         FROM recipe_user ru
         JOIN recipe r ON r.rid = ru.rid
         JOIN users u ON u.uid = r.author_uid
         WHERE ru.uid = $1 AND ru.rating IS NOT NULL
+          AND (NOT $2::boolean OR EXISTS(
+              SELECT 1 FROM recipe_family rf JOIN family f ON f.fid = rf.fid
+              WHERE rf.rid = r.rid AND f.is_system))
         GROUP BY u.uid, u.username
         ORDER BY COUNT(*) DESC, u.username
         LIMIT 1`
@@ -262,10 +266,12 @@ func GetPublicProfile(conn *pgxpool.Pool, uid string) (*models.UserProfilePublic
 }
 
 // GetUserStats summarizes a user's recipes and activity. With publicOnly,
-// total_recipes counts only the user's public recipes and the favorite recipe
-// is chosen only among public recipes, so the stats are safe to show to
-// anyone. avg_rating, total_times_cooked and the most-reviewed author are the
-// user's own activity and are not filtered.
+// total_recipes counts only the user's public recipes, the favorite recipe is
+// chosen only among public recipes, and the most-reviewed author counts only
+// ratings on public recipes (so it cannot reveal who the user shares a private
+// family with), making the stats safe to show to anyone. avg_rating and
+// total_times_cooked are aggregates of the user's own activity and are not
+// filtered.
 func GetUserStats(conn *pgxpool.Pool, uid string, publicOnly bool) (*models.UserStats, error) {
 	stats := &models.UserStats{}
 
@@ -284,7 +290,7 @@ func GetUserStats(conn *pgxpool.Pool, uid string, publicOnly bool) (*models.User
 		return nil, fmt.Errorf("get favorite recipe: %w", err)
 	}
 
-	err = conn.QueryRow(context.Background(), sqlUserMostReviewedAuthor, uid).
+	err = conn.QueryRow(context.Background(), sqlUserMostReviewedAuthor, uid, publicOnly).
 		Scan(&stats.MostReviewedAuthorUID, &stats.MostReviewedAuthorUsername)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("get most reviewed author: %w", err)

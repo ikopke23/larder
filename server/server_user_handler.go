@@ -69,9 +69,12 @@ func handleListUserRecipes(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleGetUserComments(w http.ResponseWriter, r *http.Request) {
-	uid := chi.URLParam(r, "uid")
+	profile, ok := profileUID(w, r)
+	if !ok {
+		return
+	}
 
-	comments, err := dbusers.GetUserComments(conn, uid)
+	comments, err := dbusers.GetUserComments(conn, profile.UID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to get user comments")
 		return

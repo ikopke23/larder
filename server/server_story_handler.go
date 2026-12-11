@@ -109,8 +109,11 @@ func handleGetRandomStory(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleListUserStories(w http.ResponseWriter, r *http.Request) {
-	uid := chi.URLParam(r, "uid")
-	stories, err := dbstory.ListStoriesByUser(conn, uid)
+	profile, ok := profileUID(w, r)
+	if !ok {
+		return
+	}
+	stories, err := dbstory.ListStoriesByUser(conn, profile.UID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list stories")
 		return

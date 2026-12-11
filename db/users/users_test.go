@@ -637,3 +637,54 @@ func TestGetUserStatsMostReviewedAuthor(t *testing.T) {
 		t.Errorf("avg_rating = %v, want 4", stats.AvgRating)
 	}
 }
+
+func TestGetUserStatsMostReviewedAuthorPublicOnly(t *testing.T) {
+	pool := newPool(t)
+	ctx := context.Background()
+	reviewer := createAdminTestUser(t, pool, "testreviewerpub")
+	familyAuthor := createAdminTestUser(t, pool, "testreviewedfam")
+	publicAuthor := createAdminTestUser(t, pool, "testreviewedpub")
+	publicFID := publicFamilyID(t, pool)
+
+	fam, err := dbfamily.CreateFamily(pool, fmt.Sprintf("teststatsfam_%d", time.Now().UnixNano()))
+	if err != nil {
+		t.Fatalf("setup CreateFamily: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM family WHERE fid = $1", fam.FID)
+	})
+
+	// The reviewer rates more of familyAuthor's private-family recipes than
+	// publicAuthor's public ones.
+	rids := []string{
+		statsRecipe(t, pool, familyAuthor.UID, "Family Dish 1", fam.FID, "", 0),
+		statsRecipe(t, pool, familyAuthor.UID, "Family Dish 2", fam.FID, "", 0),
+		statsRecipe(t, pool, publicAuthor.UID, "Public Dish", publicFID, "", 0),
+	}
+	for _, rid := range rids {
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO recipe_user (rid, uid, rating) VALUES ($1, $2, 5)`, rid, reviewer.UID,
+		); err != nil {
+			t.Fatalf("setup rating: %v", err)
+		}
+	}
+
+	all, err := GetUserStats(pool, reviewer.UID, false)
+	if err != nil {
+		t.Fatalf("GetUserStats(false): %v", err)
+	}
+	if all.MostReviewedAuthorUID == nil || *all.MostReviewedAuthorUID != familyAuthor.UID {
+		t.Errorf("publicOnly=false most_reviewed_author_uid = %v, want %q", all.MostReviewedAuthorUID, familyAuthor.UID)
+	}
+
+	pub, err := GetUserStats(pool, reviewer.UID, true)
+	if err != nil {
+		t.Fatalf("GetUserStats(true): %v", err)
+	}
+	if pub.MostReviewedAuthorUID == nil || *pub.MostReviewedAuthorUID != publicAuthor.UID {
+		t.Errorf("publicOnly=true most_reviewed_author_uid = %v, want %q", pub.MostReviewedAuthorUID, publicAuthor.UID)
+	}
+	if pub.MostReviewedAuthorUsername == nil || *pub.MostReviewedAuthorUsername != publicAuthor.Username {
+		t.Errorf("publicOnly=true most_reviewed_author_username = %v, want %q", pub.MostReviewedAuthorUsername, publicAuthor.Username)
+	}
+}

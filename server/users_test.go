@@ -3,11 +3,13 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
 
 	dbfamily "github.com/ikopke23/larder/db/family"
+	dbusers "github.com/ikopke23/larder/db/users"
 )
 
 // createUserTestRecipe inserts a recipe for uid with the given created_at,
@@ -44,7 +46,7 @@ func TestUserRoutes_BadOrUnknownUIDIs404(t *testing.T) {
 	srv := setupAdminServer(t)
 
 	for _, uid := range []string{"not-a-uuid", "1234", unknownUID} {
-		for _, suffix := range []string{"", "/stats", "/recipes"} {
+		for _, suffix := range []string{"", "/stats", "/recipes", "/stories", "/comments"} {
 			path := "/users/" + uid + suffix
 			got := doGet(t, srv, path, "")
 			if got.status != http.StatusNotFound {
@@ -82,6 +84,30 @@ func TestGetUserPublic(t *testing.T) {
 	}
 	if s, _ := body["created_at"].(string); s == "" {
 		t.Errorf("created_at = %v, want a timestamp", body["created_at"])
+	}
+}
+
+func TestGetUserPublic_SystemUser(t *testing.T) {
+	srv := setupAdminServer(t)
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	sys, err := dbusers.GetOrCreateSystemUser(conn, "testsrvsys_"+suffix, "testsrvsys_"+suffix+"@example.com")
+	if err != nil {
+		t.Fatalf("GetOrCreateSystemUser: %v", err)
+	}
+	t.Cleanup(func() {
+		conn.Exec(context.Background(), "DELETE FROM users WHERE uid = $1", sys.UID)
+	})
+
+	got := doGet(t, srv, "/users/"+sys.UID, "")
+	if got.status != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %q)", got.status, got.body)
+	}
+	var body map[string]any
+	if err := json.Unmarshal([]byte(got.body), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if body["uid"] != sys.UID || body["is_system"] != true {
+		t.Errorf("body = %v, want uid %q is_system true", body, sys.UID)
 	}
 }
 
