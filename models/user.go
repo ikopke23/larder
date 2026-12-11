@@ -18,6 +18,15 @@ type UserPublic struct {
 	Username string `json:"username"`
 }
 
+// UserProfilePublic is the public view of a user shown on profile pages. It
+// deliberately carries no email or password fields.
+type UserProfilePublic struct {
+	UID       string    `json:"uid"`
+	Username  string    `json:"username"`
+	CreatedAt time.Time `json:"created_at"`
+	IsSystem  bool      `json:"is_system"`
+}
+
 type ResetToken struct {
 	Token     string    `json:"token"`
 	UID       string    `json:"uid"`

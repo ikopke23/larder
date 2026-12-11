@@ -77,7 +77,7 @@ func handlePatchMe(w http.ResponseWriter, r *http.Request) {
 
 func handleGetMeStats(w http.ResponseWriter, r *http.Request) {
 	uid := getUID(r)
-	stats, err := dbusers.GetUserStats(conn, uid)
+	stats, err := dbusers.GetUserStats(conn, uid, false)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to get stats")
 		return

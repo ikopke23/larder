@@ -80,6 +80,45 @@ const (
 
 	sqlIsAdmin = `SELECT is_admin FROM users WHERE uid = $1`
 
+	sqlGetPublicProfile = `
+        SELECT uid, username, created_at, is_system FROM users WHERE uid = $1`
+
+	// $2 = publicOnly: count only recipes shared with a system (Public) family.
+	sqlCountUserRecipes = `
+        SELECT COUNT(*) FROM recipe r
+        WHERE r.author_uid = $1
+          AND (NOT $2::boolean OR EXISTS(
+              SELECT 1 FROM recipe_family rf JOIN family f ON f.fid = rf.fid
+              WHERE rf.rid = r.rid AND f.is_system))`
+
+	sqlUserAvgRating = `
+        SELECT AVG(rating) FROM recipe_user WHERE uid = $1 AND rating IS NOT NULL`
+
+	sqlUserTotalTimesCooked = `
+        SELECT COALESCE(SUM(times_cooked), 0) FROM recipe_user WHERE uid = $1`
+
+	// $2 = publicOnly: choose the favorite only among public recipes.
+	sqlUserFavoriteRecipe = `
+        SELECT r.rid, r.name, ru.times_cooked
+        FROM recipe_user ru
+        JOIN recipe r ON r.rid = ru.rid
+        WHERE ru.uid = $1 AND ru.times_cooked > 0
+          AND (NOT $2::boolean OR EXISTS(
+              SELECT 1 FROM recipe_family rf JOIN family f ON f.fid = rf.fid
+              WHERE rf.rid = r.rid AND f.is_system))
+        ORDER BY ru.times_cooked DESC
+        LIMIT 1`
+
+	sqlUserMostReviewedAuthor = `
+        SELECT u.uid, u.username
+        FROM recipe_user ru
+        JOIN recipe r ON r.rid = ru.rid
+        JOIN users u ON u.uid = r.author_uid
+        WHERE ru.uid = $1 AND ru.rating IS NOT NULL
+        GROUP BY u.uid, u.username
+        ORDER BY COUNT(*) DESC, u.username
+        LIMIT 1`
+
 	sqlListAdmins = `
         SELECT uid, username, created_at FROM users WHERE is_admin ORDER BY username`
 )
@@ -207,44 +246,49 @@ func GetUserComments(conn *pgxpool.Pool, uid string) ([]models.CommentWithRecipe
 	return comments, nil
 }
 
-func GetUserStats(conn *pgxpool.Pool, uid string) (*models.UserStats, error) {
+// GetPublicProfile returns the public fields of the user with the given uid,
+// or ErrUserNotFound if there is none.
+func GetPublicProfile(conn *pgxpool.Pool, uid string) (*models.UserProfilePublic, error) {
+	p := &models.UserProfilePublic{}
+	err := conn.QueryRow(context.Background(), sqlGetPublicProfile, uid).
+		Scan(&p.UID, &p.Username, &p.CreatedAt, &p.IsSystem)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrUserNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get public profile: %w", err)
+	}
+	return p, nil
+}
+
+// GetUserStats summarizes a user's recipes and activity. With publicOnly,
+// total_recipes counts only the user's public recipes and the favorite recipe
+// is chosen only among public recipes, so the stats are safe to show to
+// anyone. avg_rating, total_times_cooked and the most-reviewed author are the
+// user's own activity and are not filtered.
+func GetUserStats(conn *pgxpool.Pool, uid string, publicOnly bool) (*models.UserStats, error) {
 	stats := &models.UserStats{}
 
-	if err := conn.QueryRow(context.Background(),
-		`SELECT COUNT(*) FROM recipe WHERE author_uid = $1`, uid,
-	).Scan(&stats.TotalRecipes); err != nil {
+	if err := conn.QueryRow(context.Background(), sqlCountUserRecipes, uid, publicOnly).
+		Scan(&stats.TotalRecipes); err != nil {
 		return nil, fmt.Errorf("count recipes: %w", err)
 	}
 
-	conn.QueryRow(context.Background(),
-		`SELECT AVG(rating) FROM recipe_user WHERE uid = $1 AND rating IS NOT NULL`, uid,
-	).Scan(&stats.AvgRating)
+	conn.QueryRow(context.Background(), sqlUserAvgRating, uid).Scan(&stats.AvgRating)
 
-	conn.QueryRow(context.Background(),
-		`SELECT COALESCE(SUM(times_cooked), 0) FROM recipe_user WHERE uid = $1`, uid,
-	).Scan(&stats.TotalTimesCoooked)
+	conn.QueryRow(context.Background(), sqlUserTotalTimesCooked, uid).Scan(&stats.TotalTimesCoooked)
 
-	conn.QueryRow(context.Background(),
-		`SELECT r.rid, r.name, ru.times_cooked
-		 FROM recipe_user ru
-		 JOIN recipe r ON r.rid = ru.rid
-		 WHERE ru.uid = $1 AND ru.times_cooked > 0
-		 ORDER BY ru.times_cooked DESC
-		 LIMIT 1`,
-		uid,
-	).Scan(&stats.FavoriteRecipeRID, &stats.FavoriteRecipeName, &stats.FavoriteRecipeTimesCoooked)
+	err := conn.QueryRow(context.Background(), sqlUserFavoriteRecipe, uid, publicOnly).
+		Scan(&stats.FavoriteRecipeRID, &stats.FavoriteRecipeName, &stats.FavoriteRecipeTimesCoooked)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("get favorite recipe: %w", err)
+	}
 
-	conn.QueryRow(context.Background(),
-		`SELECT u.uid, u.username, COUNT(*) as cnt
-		 FROM recipe_user ru
-		 JOIN recipe r ON r.rid = ru.rid
-		 JOIN users u ON u.uid = r.author_uid
-		 WHERE ru.uid = $1 AND ru.rating IS NOT NULL
-		 GROUP BY u.uid, u.username
-		 ORDER BY cnt DESC
-		 LIMIT 1`,
-		uid,
-	).Scan(&stats.MostReviewedAuthorUID, &stats.MostReviewedAuthorUsername)
+	err = conn.QueryRow(context.Background(), sqlUserMostReviewedAuthor, uid).
+		Scan(&stats.MostReviewedAuthorUID, &stats.MostReviewedAuthorUsername)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("get most reviewed author: %w", err)
+	}
 
 	return stats, nil
 }

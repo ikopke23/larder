@@ -64,6 +64,18 @@ const (
 
 	sqlListRecipesOrder = ` ORDER BY r.created_at DESC`
 
+	// An author's public recipes: those shared with a system (Public) family.
+	sqlPublicRecipesByAuthorWhere = `
+        WHERE r.author_uid = $1
+          AND EXISTS(SELECT 1 FROM recipe_family rf JOIN family f ON f.fid = rf.fid
+                     WHERE rf.rid = r.rid AND f.is_system)`
+
+	sqlListPublicRecipesByAuthor = sqlListRecipesSelect + sqlListRecipesFrom + sqlPublicRecipesByAuthorWhere + `
+        ORDER BY r.created_at DESC, r.rid
+        LIMIT $2 OFFSET $3`
+
+	sqlCountPublicRecipesByAuthor = `SELECT COUNT(*) FROM recipe r` + sqlPublicRecipesByAuthorWhere
+
 	sqlUpdateRecipe = `
         UPDATE recipe SET name=$1, prep_time=$2, cook_time=$3, servings=$4,
             calories=$5, carbs=$6, proteins=$7, fats=$8
@@ -354,6 +366,40 @@ func ListRecipes(conn *pgxpool.Pool, nameFilter string, ingredientFilters []stri
 		return nil, err
 	}
 	return recipes, nil
+}
+
+// ListPublicRecipesByAuthor returns one page of the author's public recipes
+// (shared with a system family), newest first, with ingredients attached, plus
+// the total number of such recipes.
+func ListPublicRecipesByAuthor(conn *pgxpool.Pool, uid string, offset, limit int) ([]models.Recipe, int, error) {
+	var total int
+	if err := conn.QueryRow(context.Background(), sqlCountPublicRecipesByAuthor, uid).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count public recipes by author: %w", err)
+	}
+
+	rows, err := conn.Query(context.Background(), sqlListPublicRecipesByAuthor, uid, limit, offset)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list public recipes by author: %w", err)
+	}
+	defer rows.Close()
+
+	var recipes []models.Recipe
+	for rows.Next() {
+		var r models.Recipe
+		if err := rows.Scan(&r.RID, &r.AuthorUID, &r.AuthorUsername, &r.Name, &r.PrepTime, &r.CookTime, &r.Servings, &r.StoryID, &r.DisableStory, &r.CreatedAt, &r.IsPublic, &r.Calories, &r.Carbs, &r.Proteins, &r.Fats); err != nil {
+			return nil, 0, fmt.Errorf("scan public recipe by author: %w", err)
+		}
+		recipes = append(recipes, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("list public recipes by author: %w", err)
+	}
+	rows.Close()
+
+	if err := attachIngredients(conn, recipes); err != nil {
+		return nil, 0, err
+	}
+	return recipes, total, nil
 }
 
 // attachIngredients fills Ingredients on each recipe, in position order, with

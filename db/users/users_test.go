@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	dbfamily "github.com/ikopke23/larder/db/family"
 	"github.com/ikopke23/larder/models"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -495,5 +496,144 @@ func TestListAdmins(t *testing.T) {
 	}
 	if found.CreatedAt.IsZero() {
 		t.Error("expected non-zero CreatedAt")
+	}
+}
+
+func TestGetPublicProfile(t *testing.T) {
+	pool := newPool(t)
+	u := createAdminTestUser(t, pool, "testprofile")
+
+	p, err := GetPublicProfile(pool, u.UID)
+	if err != nil {
+		t.Fatalf("GetPublicProfile: %v", err)
+	}
+	if p.UID != u.UID || p.Username != u.Username || p.IsSystem || !p.CreatedAt.Equal(u.CreatedAt) {
+		t.Errorf("GetPublicProfile = %+v, want uid %q username %q created_at %v is_system false", p, u.UID, u.Username, u.CreatedAt)
+	}
+
+	if _, err := GetPublicProfile(pool, "00000000-0000-4000-8000-000000000000"); !errors.Is(err, ErrUserNotFound) {
+		t.Errorf("GetPublicProfile(unknown) err = %v, want ErrUserNotFound", err)
+	}
+}
+
+// statsRecipe creates a recipe for authorUID (deleted on cleanup), optionally
+// shares it with the Public family, and records times_cooked by cookUID.
+func statsRecipe(t *testing.T, pool *pgxpool.Pool, authorUID, name, publicFID, cookUID string, timesCooked int) string {
+	t.Helper()
+	ctx := context.Background()
+	var rid string
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO recipe (author_uid, name) VALUES ($1, $2) RETURNING rid`, authorUID, name,
+	).Scan(&rid); err != nil {
+		t.Fatalf("setup recipe %q: %v", name, err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM recipe WHERE rid = $1", rid)
+	})
+	if publicFID != "" {
+		if _, err := pool.Exec(ctx, `INSERT INTO recipe_family (rid, fid) VALUES ($1, $2)`, rid, publicFID); err != nil {
+			t.Fatalf("setup recipe_family: %v", err)
+		}
+	}
+	if timesCooked > 0 {
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO recipe_user (rid, uid, times_cooked) VALUES ($1, $2, $3)`, rid, cookUID, timesCooked,
+		); err != nil {
+			t.Fatalf("setup recipe_user: %v", err)
+		}
+	}
+	return rid
+}
+
+func publicFamilyID(t *testing.T, pool *pgxpool.Pool) string {
+	t.Helper()
+	fid, err := dbfamily.GetOrCreatePublicFamily(pool)
+	if err != nil {
+		t.Fatalf("GetOrCreatePublicFamily: %v", err)
+	}
+	return fid
+}
+
+func TestGetUserStatsPublicOnly(t *testing.T) {
+	pool := newPool(t)
+	u := createAdminTestUser(t, pool, "teststats")
+	publicFID := publicFamilyID(t, pool)
+
+	publicRID := statsRecipe(t, pool, u.UID, "Stats Public", publicFID, u.UID, 2)
+	privateRID := statsRecipe(t, pool, u.UID, "Stats Private", "", u.UID, 9)
+
+	all, err := GetUserStats(pool, u.UID, false)
+	if err != nil {
+		t.Fatalf("GetUserStats(false): %v", err)
+	}
+	if all.TotalRecipes != 2 {
+		t.Errorf("publicOnly=false total_recipes = %d, want 2", all.TotalRecipes)
+	}
+	if all.FavoriteRecipeRID == nil || *all.FavoriteRecipeRID != privateRID {
+		t.Errorf("publicOnly=false favorite = %v, want the private recipe %q", all.FavoriteRecipeRID, privateRID)
+	}
+	if all.TotalTimesCoooked != 11 {
+		t.Errorf("publicOnly=false total_times_cooked = %d, want 11", all.TotalTimesCoooked)
+	}
+
+	pub, err := GetUserStats(pool, u.UID, true)
+	if err != nil {
+		t.Fatalf("GetUserStats(true): %v", err)
+	}
+	if pub.TotalRecipes != 1 {
+		t.Errorf("publicOnly=true total_recipes = %d, want 1", pub.TotalRecipes)
+	}
+	if pub.FavoriteRecipeRID == nil || *pub.FavoriteRecipeRID != publicRID {
+		t.Errorf("publicOnly=true favorite = %v, want the public recipe %q", pub.FavoriteRecipeRID, publicRID)
+	}
+	if pub.FavoriteRecipeTimesCoooked == nil || *pub.FavoriteRecipeTimesCoooked != 2 {
+		t.Errorf("publicOnly=true favorite times cooked = %v, want 2", pub.FavoriteRecipeTimesCoooked)
+	}
+	if pub.TotalTimesCoooked != 11 {
+		t.Errorf("publicOnly=true total_times_cooked = %d, want 11 (own activity is unfiltered)", pub.TotalTimesCoooked)
+	}
+}
+
+func TestGetUserStatsPublicOnlyNoPublicFavorite(t *testing.T) {
+	pool := newPool(t)
+	u := createAdminTestUser(t, pool, "teststatsnofav")
+	statsRecipe(t, pool, u.UID, "Stats Only Private", "", u.UID, 3)
+
+	pub, err := GetUserStats(pool, u.UID, true)
+	if err != nil {
+		t.Fatalf("GetUserStats(true): %v", err)
+	}
+	if pub.TotalRecipes != 0 {
+		t.Errorf("total_recipes = %d, want 0", pub.TotalRecipes)
+	}
+	if pub.FavoriteRecipeRID != nil || pub.FavoriteRecipeName != nil {
+		t.Errorf("favorite = (%v, %v), want none", pub.FavoriteRecipeRID, pub.FavoriteRecipeName)
+	}
+}
+
+func TestGetUserStatsMostReviewedAuthor(t *testing.T) {
+	pool := newPool(t)
+	reviewer := createAdminTestUser(t, pool, "testreviewer")
+	author := createAdminTestUser(t, pool, "testreviewed")
+
+	rid := statsRecipe(t, pool, author.UID, "Reviewed Dish", "", "", 0)
+	if _, err := pool.Exec(context.Background(),
+		`INSERT INTO recipe_user (rid, uid, rating) VALUES ($1, $2, 4)`, rid, reviewer.UID,
+	); err != nil {
+		t.Fatalf("setup rating: %v", err)
+	}
+
+	stats, err := GetUserStats(pool, reviewer.UID, false)
+	if err != nil {
+		t.Fatalf("GetUserStats: %v", err)
+	}
+	if stats.MostReviewedAuthorUID == nil || *stats.MostReviewedAuthorUID != author.UID {
+		t.Errorf("most_reviewed_author_uid = %v, want %q", stats.MostReviewedAuthorUID, author.UID)
+	}
+	if stats.MostReviewedAuthorUsername == nil || *stats.MostReviewedAuthorUsername != author.Username {
+		t.Errorf("most_reviewed_author_username = %v, want %q", stats.MostReviewedAuthorUsername, author.Username)
+	}
+	if stats.AvgRating == nil || *stats.AvgRating != 4 {
+		t.Errorf("avg_rating = %v, want 4", stats.AvgRating)
 	}
 }

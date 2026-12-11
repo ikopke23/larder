@@ -128,7 +128,9 @@ func newRouter() http.Handler {
 	r.Put("/recipes/{rid}/user-data/notes", jwtMiddleware(handleSetNotes))
 	r.Post("/recipes/{rid}/user-data/cooked", jwtMiddleware(handleIncrementCooked))
 
-	// User stats + comments
+	// Public user profile, stats + comments
+	r.Get("/users/{uid}", handleGetUserPublic)
+	r.Get("/users/{uid}/recipes", handleListUserRecipes)
 	r.Get("/users/{uid}/comments", handleGetUserComments)
 	r.Get("/users/{uid}/stats", handleGetUserStats)
 	r.Get("/users/{uid}/stories", handleListUserStories)
