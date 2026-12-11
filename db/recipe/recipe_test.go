@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	dbfamily "github.com/ikopke23/larder/db/family"
 	"github.com/ikopke23/larder/models"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
@@ -846,4 +847,144 @@ func TestListRecipesIncludesAuthorAndIngredients(t *testing.T) {
 			}
 		}
 	}
+}
+
+// createRecipeAt creates a recipe with the given created_at (so ordering is
+// deterministic) and deletes it on cleanup.
+func createRecipeAt(t *testing.T, pool *pgxpool.Pool, uid, name string, createdAt time.Time) string {
+	t.Helper()
+	r, err := CreateRecipe(pool, uid, name, singleSection(), 0, 0, 1, 0, 0, 0, 0)
+	if err != nil {
+		t.Fatalf("setup CreateRecipe %q: %v", name, err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM recipe WHERE rid = $1", r.RID)
+	})
+	if _, err := pool.Exec(context.Background(), "UPDATE recipe SET created_at = $2 WHERE rid = $1", r.RID, createdAt); err != nil {
+		t.Fatalf("setup created_at: %v", err)
+	}
+	return r.RID
+}
+
+func publicFamilyID(t *testing.T, pool *pgxpool.Pool) string {
+	t.Helper()
+	fid, err := dbfamily.GetOrCreatePublicFamily(pool)
+	if err != nil {
+		t.Fatalf("GetOrCreatePublicFamily: %v", err)
+	}
+	return fid
+}
+
+func TestListPublicRecipesByAuthorVisibility(t *testing.T) {
+	pool := newPool(t)
+	uid := createTestUser(t, pool)
+	publicFID := publicFamilyID(t, pool)
+
+	var familyFID string
+	err := pool.QueryRow(context.Background(),
+		`INSERT INTO family (name) VALUES ($1) RETURNING fid`,
+		fmt.Sprintf("TestPublicByAuthor_%d", time.Now().UnixNano()),
+	).Scan(&familyFID)
+	if err != nil {
+		t.Fatalf("setup family: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM family WHERE fid = $1", familyFID)
+	})
+
+	now := time.Now()
+	publicRID := createRecipeAt(t, pool, uid, "Public By Author", now.Add(-3*time.Minute))
+	createRecipeAt(t, pool, uid, "Private By Author", now.Add(-2*time.Minute))
+	sharedRID := createRecipeAt(t, pool, uid, "Family By Author", now.Add(-1*time.Minute))
+	if err := AddFamilyToRecipe(pool, publicRID, publicFID); err != nil {
+		t.Fatalf("AddFamilyToRecipe public: %v", err)
+	}
+	if err := AddFamilyToRecipe(pool, sharedRID, familyFID); err != nil {
+		t.Fatalf("AddFamilyToRecipe family: %v", err)
+	}
+
+	var iid string
+	err = pool.QueryRow(context.Background(),
+		`INSERT INTO ingredient (name) VALUES ('publicbyauthorsalt') ON CONFLICT (name) DO UPDATE SET name=EXCLUDED.name RETURNING iid`,
+	).Scan(&iid)
+	if err != nil {
+		t.Fatalf("setup ingredient: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM recipe_ingredient WHERE iid = $1", iid)
+		pool.Exec(context.Background(), "DELETE FROM ingredient WHERE iid = $1", iid)
+	})
+	if err := AddIngredientToRecipe(pool, publicRID, iid, 1, "tsp", "", 0); err != nil {
+		t.Fatalf("AddIngredientToRecipe: %v", err)
+	}
+
+	recipes, total, err := ListPublicRecipesByAuthor(pool, uid, 0, 50)
+	if err != nil {
+		t.Fatalf("ListPublicRecipesByAuthor: %v", err)
+	}
+	if total != 1 {
+		t.Errorf("total = %d, want 1", total)
+	}
+	if len(recipes) != 1 {
+		t.Fatalf("len(recipes) = %d, want 1", len(recipes))
+	}
+	got := recipes[0]
+	if got.RID != publicRID {
+		t.Errorf("RID = %q, want the public recipe %q", got.RID, publicRID)
+	}
+	if !got.IsPublic {
+		t.Error("IsPublic = false, want true")
+	}
+	if got.AuthorUID != uid || got.AuthorUsername == "" {
+		t.Errorf("author = (%q, %q), want uid %q and a username", got.AuthorUID, got.AuthorUsername, uid)
+	}
+	if len(got.Ingredients) != 1 || got.Ingredients[0].Name != "publicbyauthorsalt" {
+		t.Errorf("Ingredients = %+v, want [publicbyauthorsalt]", got.Ingredients)
+	}
+}
+
+func TestListPublicRecipesByAuthorPaging(t *testing.T) {
+	pool := newPool(t)
+	uid := createTestUser(t, pool)
+	publicFID := publicFamilyID(t, pool)
+
+	now := time.Now()
+	var rids []string // newest first
+	for i := 0; i < 3; i++ {
+		rid := createRecipeAt(t, pool, uid, fmt.Sprintf("Paged Public %d", i), now.Add(-time.Duration(i)*time.Minute))
+		if err := AddFamilyToRecipe(pool, rid, publicFID); err != nil {
+			t.Fatalf("AddFamilyToRecipe: %v", err)
+		}
+		rids = append(rids, rid)
+	}
+
+	page1, total, err := ListPublicRecipesByAuthor(pool, uid, 0, 2)
+	if err != nil {
+		t.Fatalf("page 1: %v", err)
+	}
+	if total != 3 {
+		t.Errorf("page 1 total = %d, want 3", total)
+	}
+	if len(page1) != 2 || page1[0].RID != rids[0] || page1[1].RID != rids[1] {
+		t.Errorf("page 1 = %v, want the two newest %v", recipeIDs(page1), rids[:2])
+	}
+
+	page2, total, err := ListPublicRecipesByAuthor(pool, uid, 2, 2)
+	if err != nil {
+		t.Fatalf("page 2: %v", err)
+	}
+	if total != 3 {
+		t.Errorf("page 2 total = %d, want 3", total)
+	}
+	if len(page2) != 1 || page2[0].RID != rids[2] {
+		t.Errorf("page 2 = %v, want the oldest [%s]", recipeIDs(page2), rids[2])
+	}
+}
+
+func recipeIDs(recipes []models.Recipe) []string {
+	ids := make([]string, len(recipes))
+	for i, r := range recipes {
+		ids[i] = r.RID
+	}
+	return ids
 }

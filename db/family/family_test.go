@@ -156,6 +156,24 @@ func TestGetOrCreatePublicFamily(t *testing.T) {
 	}
 }
 
+func TestGetOrCreatePublicFamilyMarksSystem(t *testing.T) {
+	pool := newPool(t)
+
+	fid, err := GetOrCreatePublicFamily(pool)
+	if err != nil {
+		t.Fatalf("GetOrCreatePublicFamily: %v", err)
+	}
+
+	var isSystem bool
+	if err := pool.QueryRow(context.Background(),
+		"SELECT is_system FROM family WHERE fid = $1", fid).Scan(&isSystem); err != nil {
+		t.Fatalf("read is_system: %v", err)
+	}
+	if !isSystem {
+		t.Error("is_system: got false, want true")
+	}
+}
+
 // createTestRecipe inserts a minimal recipe and registers cleanup. Returns rid.
 func createTestRecipe(t *testing.T, pool *pgxpool.Pool, uid string) string {
 	t.Helper()

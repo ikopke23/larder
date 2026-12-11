@@ -24,12 +24,15 @@ CREATE TABLE IF NOT EXISTS users (
 	email           TEXT NOT NULL UNIQUE,
 	password_hash   TEXT NOT NULL,
 	password_salt   TEXT NOT NULL,
+	is_admin        BOOLEAN NOT NULL DEFAULT FALSE,
+	is_system       BOOLEAN NOT NULL DEFAULT FALSE,
 	created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS family (
 	fid         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 	name        TEXT NOT NULL UNIQUE,
+	is_system   BOOLEAN NOT NULL DEFAULT FALSE,
 	created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
