@@ -42,7 +42,11 @@ type Recipe struct {
 	Carbs          int                `json:"carbs"`
 	Proteins       int                `json:"proteins"`
 	Fats           int                `json:"fats"`
-	Source         *string            `json:"source,omitempty"`
-	ExternalID     *string            `json:"external_id,omitempty"`
-	MatchCount     int                `json:"match_count,omitempty"`
+	// FamilyIDs are the non-system families this recipe is shared with. It is
+	// the same shape the create/update bodies accept, so an edit can round-trip
+	// a recipe's sharing without dropping it.
+	FamilyIDs  []string `json:"family_ids"`
+	Source     *string  `json:"source,omitempty"`
+	ExternalID *string  `json:"external_id,omitempty"`
+	MatchCount int      `json:"match_count,omitempty"`
 }
