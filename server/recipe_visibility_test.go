@@ -1,0 +1,196 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	dbfamily "github.com/ikopke23/larder/db/family"
+)
+
+// doJSON sends a request with a JSON body and the given bearer token.
+func doJSON(t *testing.T, srv *httptest.Server, method, path, token string, payload any) capturedResponse {
+	t.Helper()
+	b, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+	req, err := http.NewRequest(method, srv.URL+path, bytes.NewReader(b))
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	return capturedResponse{status: resp.StatusCode, header: resp.Header, body: string(body)}
+}
+
+// createTestFamily makes a named family and returns its fid. Removed on cleanup.
+func createTestFamily(t *testing.T, name string) string {
+	t.Helper()
+	f, err := dbfamily.CreateFamily(conn, fmt.Sprintf("%s_%d", name, time.Now().UnixNano()))
+	if err != nil {
+		t.Fatalf("create family: %v", err)
+	}
+	t.Cleanup(func() {
+		conn.Exec(context.Background(), "DELETE FROM family WHERE fid = $1", f.FID)
+	})
+	return f.FID
+}
+
+// shareRecipeWithFamily links a recipe to a family.
+func shareRecipeWithFamily(t *testing.T, rid, fid string) {
+	t.Helper()
+	if _, err := conn.Exec(context.Background(),
+		`INSERT INTO recipe_family (rid, fid) VALUES ($1, $2) ON CONFLICT DO NOTHING`, rid, fid,
+	); err != nil {
+		t.Fatalf("share recipe with family: %v", err)
+	}
+}
+
+// A recipe shared only with a family must be readable by the author and by
+// every member of that family, and invisible to anonymous callers and to
+// users outside the family. The detail route is unauthenticated at the
+// router, so this exercises the Authorization-header path in tryGetUID:
+// a caller that omits the header is treated as anonymous and gets 404.
+func TestGetRecipe_FamilyOnlyVisibility(t *testing.T) {
+	srv := setupAdminServer(t)
+
+	authorUID, _, authorToken := createAdminTestUser(t, false)
+	memberUID, _, memberToken := createAdminTestUser(t, false)
+	_, _, outsiderToken := createAdminTestUser(t, false)
+
+	fid := createTestFamily(t, "visibility_test")
+	if err := dbfamily.AddMember(conn, fid, authorUID); err != nil {
+		t.Fatalf("add author to family: %v", err)
+	}
+	if err := dbfamily.AddMember(conn, fid, memberUID); err != nil {
+		t.Fatalf("add member to family: %v", err)
+	}
+
+	rid := createUserTestRecipe(t, authorUID, "Family Only Stew", false, time.Now())
+	shareRecipeWithFamily(t, rid, fid)
+
+	path := "/recipes/" + rid
+
+	cases := []struct {
+		name  string
+		token string
+		want  int
+	}{
+		{"anonymous (no Authorization header)", "", http.StatusNotFound},
+		{"user outside the family", outsiderToken, http.StatusNotFound},
+		{"family member", memberToken, http.StatusOK},
+		{"author", authorToken, http.StatusOK},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := doGet(t, srv, path, tc.token)
+			if got.status != tc.want {
+				t.Fatalf("GET %s as %s = %d, want %d (body %q)", path, tc.name, got.status, tc.want, got.body)
+			}
+			if tc.want != http.StatusOK {
+				return
+			}
+			var body map[string]any
+			if err := json.Unmarshal([]byte(got.body), &body); err != nil {
+				t.Fatalf("unmarshal body: %v (body %q)", err, got.body)
+			}
+			if body["rid"] != rid {
+				t.Errorf("rid = %v, want %v", body["rid"], rid)
+			}
+			if body["is_public"] != false {
+				t.Errorf("is_public = %v, want false", body["is_public"])
+			}
+			// The edit form repopulates its sharing checkboxes from this, and a
+			// save replaces the whole list, so a missing fid here silently
+			// un-shares the recipe on the next edit.
+			fams, _ := body["family_ids"].([]any)
+			if len(fams) != 1 || fams[0] != fid {
+				t.Errorf("family_ids = %v, want [%s]", body["family_ids"], fid)
+			}
+		})
+	}
+}
+
+// Editing a family-only recipe must not un-share it. The form rebuilds its
+// payload from what GET returned and the update handler replaces the whole
+// family list, so the round-trip only holds if GET reports family_ids.
+func TestUpdateRecipe_RoundTripKeepsFamilySharing(t *testing.T) {
+	srv := setupAdminServer(t)
+
+	authorUID, _, authorToken := createAdminTestUser(t, false)
+	_, _, outsiderToken := createAdminTestUser(t, false)
+
+	fid := createTestFamily(t, "roundtrip_test")
+	if err := dbfamily.AddMember(conn, fid, authorUID); err != nil {
+		t.Fatalf("add author to family: %v", err)
+	}
+
+	rid := createUserTestRecipe(t, authorUID, "Round Trip Roast", false, time.Now())
+	shareRecipeWithFamily(t, rid, fid)
+	path := "/recipes/" + rid
+
+	// What the edit form loads.
+	loaded := doGet(t, srv, path, authorToken)
+	if loaded.status != http.StatusOK {
+		t.Fatalf("load for edit = %d, want 200 (body %q)", loaded.status, loaded.body)
+	}
+	var recipe map[string]any
+	if err := json.Unmarshal([]byte(loaded.body), &recipe); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+
+	// What it saves back: an unrelated field changed, sharing echoed as loaded.
+	payload := map[string]any{
+		"name":        "Round Trip Roast (edited)",
+		"sections":    recipe["sections"],
+		"prep_time":   recipe["prep_time"],
+		"cook_time":   recipe["cook_time"],
+		"servings":    recipe["servings"],
+		"ingredients": recipe["ingredients"],
+		"equipment":   recipe["equipment"],
+		"family_ids":  recipe["family_ids"],
+		"is_public":   recipe["is_public"],
+	}
+	saved := doJSON(t, srv, http.MethodPut, path, authorToken, payload)
+	if saved.status != http.StatusOK {
+		t.Fatalf("save = %d, want 200 (body %q)", saved.status, saved.body)
+	}
+
+	// The family still has it.
+	var shared int
+	if err := conn.QueryRow(context.Background(),
+		`SELECT COUNT(*) FROM recipe_family WHERE rid = $1 AND fid = $2`, rid, fid,
+	).Scan(&shared); err != nil {
+		t.Fatalf("count sharing: %v", err)
+	}
+	if shared != 1 {
+		t.Errorf("recipe_family rows for the family = %d, want 1 (the edit dropped its sharing)", shared)
+	}
+
+	// And it is still private: a non-member sees 404, the author sees 200.
+	if got := doGet(t, srv, path, outsiderToken); got.status != http.StatusNotFound {
+		t.Errorf("non-member after edit = %d, want 404", got.status)
+	}
+	if got := doGet(t, srv, path, authorToken); got.status != http.StatusOK {
+		t.Errorf("author after edit = %d, want 200 (body %q)", got.status, got.body)
+	}
+}

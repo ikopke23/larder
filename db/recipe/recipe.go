@@ -39,6 +39,15 @@ const (
         WHERE ri.rid = $1
         ORDER BY ri.position`
 
+	// The non-system families a recipe is shared with. The Public family is a
+	// system family and is reported through is_public instead, so it is left out
+	// here: the edit form's checkboxes cover user families only.
+	sqlGetRecipeFamilies = `
+        SELECT rf.fid FROM recipe_family rf
+        JOIN family f ON f.fid = rf.fid
+        WHERE rf.rid = $1 AND NOT f.is_system
+        ORDER BY f.created_at`
+
 	sqlGetRecipeEquipment = `
         SELECT e.eid, e.name FROM recipe_equipment re
         JOIN equipment e ON re.eid = e.eid WHERE re.rid = $1`
@@ -246,6 +255,23 @@ func GetRecipe(conn *pgxpool.Pool, rid string) (*models.Recipe, error) {
 			return nil, err
 		}
 		r.Equipment = append(r.Equipment, eq)
+	}
+
+	// Load the families this recipe is shared with
+	famRows, err := conn.Query(context.Background(), sqlGetRecipeFamilies, rid)
+	if err != nil {
+		return nil, err
+	}
+	defer famRows.Close()
+	for famRows.Next() {
+		var fid string
+		if err := famRows.Scan(&fid); err != nil {
+			return nil, err
+		}
+		r.FamilyIDs = append(r.FamilyIDs, fid)
+	}
+	if err := famRows.Err(); err != nil {
+		return nil, err
 	}
 
 	// Load sections
