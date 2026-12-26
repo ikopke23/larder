@@ -293,3 +293,87 @@ func TestUpdateRecipe_RoundTripKeepsSharingCombinations(t *testing.T) {
 		})
 	}
 }
+
+// Leaving a family, or being removed from one, must unshare the departing
+// member's own recipes from it. handleRemoveMember calls
+// RemoveMemberRecipesFromFamily before RemoveMember to make that true, and it
+// is the only code path that removes membership. If that cleanup is ever
+// dropped or reordered, a recipe would stay shared with a family its author is
+// no longer in: the edit form only renders checkboxes for families the author
+// belongs to, so such a share would be invisible there and impossible to
+// remove, while the family kept its access.
+func TestRemoveFromFamily_UnsharesTheMembersRecipes(t *testing.T) {
+	srv := setupAdminServer(t)
+
+	authorUID, _, authorToken := createAdminTestUser(t, false)
+	keeperUID, _, keeperToken := createAdminTestUser(t, false)
+
+	cases := []struct {
+		name     string
+		removeAs string // whose token performs the DELETE
+	}{
+		{"the author leaves the family", "author"},
+		{"a family admin removes the author", "keeper"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fid := createTestFamily(t, "unshare_on_leave")
+			// keeper stays behind as the family's admin.
+			if err := dbfamily.AddMemberWithRole(conn, fid, keeperUID, "admin"); err != nil {
+				t.Fatalf("add family admin: %v", err)
+			}
+			if err := dbfamily.AddMemberWithRole(conn, fid, authorUID, "member"); err != nil {
+				t.Fatalf("add author: %v", err)
+			}
+
+			rid := createUserTestRecipe(t, authorUID, "Leaving Loaf", false, time.Now())
+			shareRecipeWithFamily(t, rid, fid)
+			path := "/recipes/" + rid
+
+			// The family can see it while the author is a member.
+			if got := doGet(t, srv, path, keeperToken); got.status != http.StatusOK {
+				t.Fatalf("family member before removal = %d, want 200", got.status)
+			}
+
+			caller := authorToken
+			if tc.removeAs == "keeper" {
+				caller = keeperToken
+			}
+			got := doRequest(t, srv, http.MethodDelete, "/families/"+fid+"/members/"+authorUID, caller)
+			if got.status != http.StatusNoContent {
+				t.Fatalf("remove member = %d, want 204 (body %q)", got.status, got.body)
+			}
+
+			// The share is gone from the join table...
+			var rows int
+			if err := conn.QueryRow(context.Background(),
+				`SELECT COUNT(*) FROM recipe_family WHERE rid = $1 AND fid = $2`, rid, fid,
+			).Scan(&rows); err != nil {
+				t.Fatalf("count sharing: %v", err)
+			}
+			if rows != 0 {
+				t.Errorf("recipe_family rows after removal = %d, want 0: the recipe is still shared "+
+					"with a family its author has left, and the edit form cannot show or remove that share", rows)
+			}
+
+			// ...so the family has lost access...
+			if got := doGet(t, srv, path, keeperToken); got.status != http.StatusNotFound {
+				t.Errorf("family member after removal = %d, want 404", got.status)
+			}
+
+			// ...while the author still owns it and sees no stale family.
+			loaded := doGet(t, srv, path, authorToken)
+			if loaded.status != http.StatusOK {
+				t.Fatalf("author after removal = %d, want 200 (body %q)", loaded.status, loaded.body)
+			}
+			var recipe map[string]any
+			if err := json.Unmarshal([]byte(loaded.body), &recipe); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			if fams, _ := recipe["family_ids"].([]any); len(fams) != 0 {
+				t.Errorf("family_ids after removal = %v, want empty", recipe["family_ids"])
+			}
+		})
+	}
+}
