@@ -194,3 +194,102 @@ func TestUpdateRecipe_RoundTripKeepsFamilySharing(t *testing.T) {
 		t.Errorf("author after edit = %d, want 200 (body %q)", got.status, got.body)
 	}
 }
+
+// The combinations the single-family round-trip test does not reach: a recipe
+// in two families, and one that is Public *and* shared with a family. Public
+// is a system family carried by is_public, not by family_ids, so the two must
+// not cancel each other out across a save.
+func TestUpdateRecipe_RoundTripKeepsSharingCombinations(t *testing.T) {
+	srv := setupAdminServer(t)
+	authorUID, _, authorToken := createAdminTestUser(t, false)
+
+	fidA := createTestFamily(t, "combo_a")
+	fidB := createTestFamily(t, "combo_b")
+	for _, fid := range []string{fidA, fidB} {
+		if err := dbfamily.AddMember(conn, fid, authorUID); err != nil {
+			t.Fatalf("add author to family: %v", err)
+		}
+	}
+	publicFID, err := dbfamily.GetOrCreatePublicFamily(conn)
+	if err != nil {
+		t.Fatalf("GetOrCreatePublicFamily: %v", err)
+	}
+
+	cases := []struct {
+		name       string
+		families   []string
+		alsoPublic bool
+	}{
+		{"two families, not public", []string{fidA, fidB}, false},
+		{"one family, also public", []string{fidA}, true},
+		{"two families, also public", []string{fidA, fidB}, true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rid := createUserTestRecipe(t, authorUID, "Combo "+tc.name, tc.alsoPublic, time.Now())
+			for _, fid := range tc.families {
+				shareRecipeWithFamily(t, rid, fid)
+			}
+			path := "/recipes/" + rid
+
+			loaded := doGet(t, srv, path, authorToken)
+			if loaded.status != http.StatusOK {
+				t.Fatalf("load = %d, want 200 (body %q)", loaded.status, loaded.body)
+			}
+			var recipe map[string]any
+			if err := json.Unmarshal([]byte(loaded.body), &recipe); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			if got, want := recipe["is_public"], tc.alsoPublic; got != want {
+				t.Errorf("is_public on load = %v, want %v", got, want)
+			}
+			// family_ids must list the user families and never Public.
+			gotFams, _ := recipe["family_ids"].([]any)
+			if len(gotFams) != len(tc.families) {
+				t.Fatalf("family_ids on load = %v, want %d entries", recipe["family_ids"], len(tc.families))
+			}
+			for _, f := range gotFams {
+				if f == publicFID {
+					t.Errorf("family_ids contains the Public family %q; it belongs in is_public", publicFID)
+				}
+			}
+
+			// Save it back the way the form does.
+			payload := map[string]any{
+				"name":        recipe["name"],
+				"sections":    recipe["sections"],
+				"prep_time":   recipe["prep_time"],
+				"cook_time":   recipe["cook_time"],
+				"servings":    recipe["servings"],
+				"ingredients": recipe["ingredients"],
+				"equipment":   recipe["equipment"],
+				"family_ids":  recipe["family_ids"],
+				"is_public":   recipe["is_public"],
+			}
+			if saved := doJSON(t, srv, http.MethodPut, path, authorToken, payload); saved.status != http.StatusOK {
+				t.Fatalf("save = %d, want 200 (body %q)", saved.status, saved.body)
+			}
+
+			// Every user family survives, and Public is still exactly as it was.
+			for _, fid := range tc.families {
+				var n int
+				conn.QueryRow(context.Background(),
+					`SELECT COUNT(*) FROM recipe_family WHERE rid = $1 AND fid = $2`, rid, fid).Scan(&n)
+				if n != 1 {
+					t.Errorf("family %s rows after save = %d, want 1 (the edit dropped it)", fid, n)
+				}
+			}
+			var pub int
+			conn.QueryRow(context.Background(),
+				`SELECT COUNT(*) FROM recipe_family WHERE rid = $1 AND fid = $2`, rid, publicFID).Scan(&pub)
+			wantPub := 0
+			if tc.alsoPublic {
+				wantPub = 1
+			}
+			if pub != wantPub {
+				t.Errorf("Public rows after save = %d, want %d", pub, wantPub)
+			}
+		})
+	}
+}
